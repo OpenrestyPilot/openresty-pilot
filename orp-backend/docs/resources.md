@@ -2,8 +2,8 @@
 - VERSION: `8.4.11`
 - IP: `192.0.2.10`
 - PORT: `3306`
-- DATABASE: `openresty-plus`
-- USERNAME: `openresty-plus`
+- DATABASE: `orp`
+- USERNAME: `orp`
 - PASSWORD: `replace-with-strong-password`
 - ROOTPASSWD: `replace-with-strong-password`
 # Redis
