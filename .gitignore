@@ -15,3 +15,6 @@ dist/
 coverage/
 **/coverage/
 /orp-backend/internal/webui/static/dist/
+/orp-backend/internal/webui/static/dist.bak.*/
+/orp-backend/internal/webui/static/dist.old.*/
+/.tmp-bin/

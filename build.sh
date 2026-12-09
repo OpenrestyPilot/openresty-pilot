@@ -77,9 +77,13 @@ cp -R "$frontend_dist"/. "$embedded_dist"/
 mkdir -p "$output_dir"
 build_version=${BUILD_VERSION:-$(git -C "$repo_root" describe --tags --always 2>/dev/null || printf 'dev')}
 build_commit=${BUILD_COMMIT:-$(git -C "$repo_root" rev-parse --short HEAD 2>/dev/null || printf 'unknown')}
-printf '编译 Go 服务并嵌入前端……\n'
-(cd "$backend_dir" && CGO_ENABLED=0 go build -trimpath \
+# 部署产物固定为 linux/amd64：历史上曾因直接使用本机二进制（macOS）替换服务导致
+# systemd 203/EXEC 与短暂不可用。需要其它平台时用 TARGET_OS/TARGET_ARCH 覆盖。
+target_os=${TARGET_OS:-linux}
+target_arch=${TARGET_ARCH:-amd64}
+printf '编译 Go 服务并嵌入前端（目标平台 %s/%s）……\n' "$target_os" "$target_arch"
+(cd "$backend_dir" && CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" go build -trimpath \
   -ldflags "-s -w -X main.version=$build_version -X main.commit=$build_commit" \
   -o "$output_dir/orp" ./cmd/control-plane)
 chmod 0755 "$output_dir/orp"
-printf '构建完成：%s\n' "$output_dir/orp"
+printf '构建完成：%s（%s/%s）\n' "$output_dir/orp" "$target_os" "$target_arch"

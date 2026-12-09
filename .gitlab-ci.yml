@@ -1,10 +1,13 @@
 workflow:
   rules:
-    - if: '$CI_COMMIT_BRANCH == "beta"'
+    # 校验任务需要在合并请求和所有分支上运行，构建与发布仍在下方各自限定。
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH'
     - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+(-beta\.\d+)?$/'
     - when: never
 
 stages:
+  - verify
   - build
   - release
 
@@ -14,8 +17,26 @@ variables:
   DOCKER_TLS_VERIFY: "1"
   DOCKER_CERT_PATH: /certs/client
 
+check-migrations:
+  stage: verify
+  image: bash:5.2
+  script:
+    - bash orp-backend/scripts/check-migrations.sh
+
+backend-checks:
+  stage: verify
+  image: golang:1.26-alpine
+  script:
+    - cd orp-backend
+    - go build ./...
+    - go vet ./...
+    - go test ./...
+
 build-artifacts:
   stage: build
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "beta"'
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+(-beta\.\d+)?$/'
   image: docker:27.4.1-cli
   services:
     - name: docker:27.4.1-dind
