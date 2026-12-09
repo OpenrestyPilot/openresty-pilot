@@ -5,7 +5,7 @@ import { computed, ref } from 'vue';
 
 import { useVbenDrawer } from '@vben/common-ui';
 
-import { Alert, Button, Checkbox, Input, message, Spin, Tag } from 'ant-design-vue';
+import { Alert, Button, Checkbox, Empty, Input, message, Spin, Tag } from 'ant-design-vue';
 
 import {
   assignRbacRolePermissionsApi,
@@ -86,7 +86,7 @@ function onNodeCheck(node: RbacPermissionNode, event: { target: { checked: boole
 }
 
 const [Drawer, drawerApi] = useVbenDrawer<{ record?: RbacRoleItem }>({
-  class: 'w-[480px]',
+  class: 'w-[560px]',
   footer: false,
   async onOpenChange(isOpen: boolean) {
     if (isOpen) {
@@ -100,6 +100,8 @@ const [Drawer, drawerApi] = useVbenDrawer<{ record?: RbacRoleItem }>({
         loading.value = true;
         try {
           tree.value = await listRbacPermissionsApi();
+        } catch {
+          // 错误提示由请求拦截器统一处理
         } finally {
           loading.value = false;
         }
@@ -109,6 +111,8 @@ const [Drawer, drawerApi] = useVbenDrawer<{ record?: RbacRoleItem }>({
         try {
           const res = await getRbacRolePermissionsApi(record.value.id);
           checkedKeys.value = res.permissionKeys;
+        } catch {
+          // 错误提示由请求拦截器统一处理
         } finally {
           loading.value = false;
         }
@@ -138,7 +142,7 @@ async function onSave() {
 <template>
   <Drawer>
     <div class="flex h-full flex-col gap-3">
-          <Alert
+      <Alert
         :message="`已勾选 ${statText} 项权限。发布、节点运维、系统运维和审计权限彼此独立。`"
         show-icon
         type="info"
@@ -152,8 +156,8 @@ async function onSave() {
         <div class="space-y-2">
           <template v-for="node in filteredTree" :key="node.key">
             <!-- 顶级菜单 -->
-            <div class="rounded-md border border-gray-200 dark:border-gray-700">
-              <div class="flex items-center justify-between border-b border-gray-100 px-3 py-2 dark:border-gray-800">
+            <div class="rounded-md border border-border">
+              <div class="flex items-center justify-between border-b border-border px-3 py-2">
                 <Checkbox
                   :checked="checkedKeys.includes(node.key)"
                   :indeterminate="halfChecked.includes(node.key)"
@@ -161,12 +165,12 @@ async function onSave() {
                 >
                   <span class="text-sm font-medium">{{ node.title }}</span>
                 </Checkbox>
-                <Tag class="!m-0" color="blue">{{ node.key }}</Tag>
+                <Tag class="!m-0">{{ node.key }}</Tag>
               </div>
-              <div v-if="node.description" class="px-3 pt-2 text-xs text-gray-500">{{ node.description }}</div>
+              <div v-if="node.description" class="text-muted-foreground px-3 pt-2 text-xs">{{ node.description }}</div>
               <div class="space-y-1.5 px-3 py-2">
                 <template v-for="child in node.children ?? []" :key="child.key">
-                  <div v-if="child.children && child.children.length > 0" class="rounded bg-gray-50 p-2 dark:bg-gray-800/60">
+                  <div v-if="child.children && child.children.length > 0" class="bg-muted rounded p-2">
                     <div class="flex items-center justify-between">
                       <Checkbox
                         :checked="checkedKeys.includes(child.key)"
@@ -175,7 +179,7 @@ async function onSave() {
                       >
                         <span class="text-sm">{{ child.title }}</span>
                       </Checkbox>
-                      <span class="font-mono text-xs text-gray-400">{{ child.key }}</span>
+                      <span class="orp-mono text-muted-foreground text-xs">{{ child.key }}</span>
                     </div>
                     <div class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 pl-7">
                       <Checkbox
@@ -195,18 +199,21 @@ async function onSave() {
                     >
                       <span class="text-xs">{{ child.title }}</span>
                     </Checkbox>
-                    <span class="font-mono text-xs text-gray-400">{{ child.key }}</span>
+                    <span class="orp-mono text-muted-foreground text-xs">{{ child.key }}</span>
                   </div>
                 </template>
               </div>
             </div>
           </template>
-          <div v-if="!loading && filteredTree.length === 0" class="py-8 text-center text-sm text-gray-400">
-            未命中任何权限节点
-          </div>
+          <Empty
+            v-if="!loading && filteredTree.length === 0"
+            :image="Empty.PRESENTED_IMAGE_SIMPLE"
+            class="orp-empty"
+            description="未匹配到权限节点"
+          />
         </div>
       </Spin>
-      <div class="flex justify-end gap-2 border-t border-gray-100 pt-3 dark:border-gray-800">
+      <div class="flex justify-end gap-2 border-t border-border pt-3">
         <Button @click="drawerApi.close()">取消</Button>
         <Button :loading="saving" type="primary" @click="onSave">保存分配</Button>
       </div>

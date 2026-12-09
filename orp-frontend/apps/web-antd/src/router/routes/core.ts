@@ -4,6 +4,7 @@ import { LOGIN_PATH } from '@vben/constants';
 import { preferences } from '@vben/preferences';
 
 import { $t } from '#/locales';
+import { getResolvedHomePath } from '#/utils/home-path';
 
 const BasicLayout = () => import('#/layouts/basic.vue');
 const AuthPageLayout = () => import('#/layouts/auth.vue');
@@ -35,7 +36,9 @@ const coreRoutes: RouteRecordRaw[] = [
     },
     name: 'Root',
     path: '/',
-    redirect: preferences.app.defaultHomePath,
+    // 首页按部署模式解析（单机版没有「中心管理」），不能再用静态偏好值，
+    // 否则单机版点 logo / 「返回首页」都会跳到已裁掉的 /centers 并显示 404。
+    redirect: () => getResolvedHomePath(),
     children: [],
   },
   {

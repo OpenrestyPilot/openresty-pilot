@@ -4,7 +4,8 @@ import type { NodeItem } from '#/api';
 import { ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
-import { Button, Input, message, Radio, Spin } from 'ant-design-vue';
+
+import { Alert, Button, Input, message, Radio, Spin } from 'ant-design-vue';
 
 import { bootstrapNodeAgentApi } from '#/api';
 
@@ -64,10 +65,10 @@ async function copyWget() {
 </script>
 
 <template>
-  <Modal class="w-[760px]">
+  <Modal class="w-[880px]">
     <Spin :spinning="loading">
       <div class="space-y-4 text-sm">
-        <p class="text-gray-500">为「{{ nodeName }}」签发新的 Agent Token。Token 只在本次显示；重新签发会立即使旧 Token 失效。</p>
+        <p class="text-muted-foreground">为「{{ nodeName }}」签发新的 Agent Token。Token 只在本次显示；重新签发会立即使旧 Token 失效。</p>
         <Radio.Group v-model:value="kind" button-style="solid">
           <Radio.Button value="binary">二进制 OpenResty</Radio.Button>
           <Radio.Button value="container">Docker 容器</Radio.Button>
@@ -79,7 +80,11 @@ async function copyWget() {
             <Button type="primary" @click="copyCommand">复制命令</Button>
             <Button v-if="kind === 'binary'" @click="copyWget">复制 wget 命令</Button>
           </div>
-          <p class="text-xs text-amber-700">命令包含节点凭据，请只在目标节点执行，不要粘贴到公开日志或工单。</p>
+          <Alert
+            type="warning"
+            show-icon
+            message="命令包含节点凭据，请只在目标节点执行，不要粘贴到公开日志或工单"
+          />
         </div>
       </div>
     </Spin>

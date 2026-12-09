@@ -17,18 +17,21 @@ import {
   Checkbox,
   Empty,
   message,
+  Select,
   Spin,
   Tag,
 } from 'ant-design-vue';
 
 import { createPublishApi, getPublishSummaryApi } from '#/api';
 import { usePublishStore } from '#/store';
+import { nodeStatusMeta, TONE_TAG } from '#/utils/status';
 
+import ChannelGuide from './channel-guide.vue';
 import DiffDrawer from './diff-drawer.vue';
 import HistoryDrawer from './history-drawer.vue';
 import PrecheckModal from './precheck-modal.vue';
-import StrategyModal from './strategy-modal.vue';
 import ProgressDrawer from './progress-drawer.vue';
+import StrategyModal from './strategy-modal.vue';
 
 defineOptions({ name: 'ConfigPublishManagement' });
 
@@ -40,22 +43,24 @@ const loading = ref(false);
 const summary = ref<null | PublishSummary>(null);
 const checked = reactive<{ ids: number[] }>({ ids: [] });
 const publishing = ref(false);
+const centerFilter = ref<number>();
 
 const groups = computed<PublishGroup[]>(
   () => summary.value?.groups ?? [],
 );
 const pendingCount = computed(() => summary.value?.pendingCount ?? 0);
-
-const STATUS_TEXT: Record<string, string> = {
-  maintenance: '维护中',
-  offline: '离线',
-  online: '在线',
-};
-const STATUS_COLOR: Record<string, string> = {
-  maintenance: 'orange',
-  offline: 'red',
-  online: 'green',
-};
+const centerOptions = computed(() =>
+  groups.value.map((g) => ({ label: g.centerName, value: g.centerId })),
+);
+/** 只影响列表呈现，勾选状态跨筛选保留 */
+const filteredGroups = computed(() =>
+  centerFilter.value == null
+    ? groups.value
+    : groups.value.filter((g) => g.centerId === centerFilter.value),
+);
+const visibleNodeCount = computed(() =>
+  filteredGroups.value.reduce((sum, g) => sum + g.nodes.length, 0),
+);
 
 const [DiffView, diffDrawerApi] = useVbenDrawer({
   connectedComponent: DiffDrawer,
@@ -189,29 +194,64 @@ function onProgressClosed() {
     description="人工审计各中心实例的期望配置与运行配置差异，确认无误后单实例或跨中心批量下发生效。"
     title="配置比对与下发"
   >
+    <ChannelGuide compact class="mb-6" />
+
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <div class="text-sm">
-        <template v-if="pendingCount > 0">
-          共 <b class="text-md">{{ pendingCount }}</b> 个实例配置待下发，涉及
-          <b>{{ groups.length }}</b> 个中心。请先查看差异，再选择实例执行预检与下发
-        </template>
-        <span v-else class="text-gray-400 dark:text-gray-500">
-          当前所有实例配置均已同步，无待下发变更
+      <div class="flex flex-wrap items-center gap-2">
+        <Select
+          v-model:value="centerFilter"
+          allow-clear
+          class="w-56"
+          option-filter-prop="label"
+          :options="centerOptions"
+          placeholder="按中心筛选"
+          show-search
+        />
+        <span class="text-xs text-muted-foreground">
+          共 {{ visibleNodeCount }} 台实例待下发 · {{ filteredGroups.length }} 个中心
         </span>
       </div>
-      <Button @click="viewHistory()">查看下发历史</Button>
+      <div class="flex items-center gap-2">
+        <Button @click="loadSummary">刷新</Button>
+        <Button @click="viewHistory()">查看下发历史</Button>
+      </div>
+    </div>
+
+    <div
+      v-if="checked.ids.length"
+      class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted px-4 py-3"
+    >
+      <span class="text-sm">
+        已选 <b class="orp-mono">{{ checked.ids.length }}</b> 个实例
+      </span>
+      <div class="flex items-center gap-2">
+        <Button type="text" @click="checked.ids = []">取消选择</Button>
+        <Button
+          v-access:code="'orp:publish'"
+          :loading="publishing"
+          type="primary"
+          @click="batchPublish"
+        >
+          预检并下发
+        </Button>
+      </div>
     </div>
 
     <Spin :spinning="loading">
       <Empty
-        v-if="!loading && !groups.length"
-        class="py-16"
-        description="暂无待下发变更"
-      >
-        <Button type="primary" @click="viewHistory()">查看下发历史</Button>
-      </Empty>
-      <div v-else class="flex flex-col gap-4 pb-24">
-        <Card v-for="g in groups" :key="g.centerId" size="small">
+        v-if="!loading && !filteredGroups.length"
+        :image="Empty.PRESENTED_IMAGE_SIMPLE"
+        class="orp-empty"
+        :description="
+          pendingCount > 0 ? '此筛选条件下没有待下发实例' : '暂无待下发变更'
+        "
+      />
+      <div v-else-if="filteredGroups.length" class="flex flex-col gap-4">
+        <Card
+          v-for="g in filteredGroups"
+          :key="g.centerId"
+          size="small"
+        >
           <template #title>
             <div class="flex items-center gap-2">
               <Checkbox
@@ -224,12 +264,10 @@ function onProgressClosed() {
                 @change="toggleGroup(g)"
               />
               <span>{{ g.centerName }}</span>
-              <Tag class="!m-0" color="orange">
-                {{ g.nodes.length }} 台实例待下发
-              </Tag>
+              <Tag class="!m-0">{{ g.nodes.length }} 台实例待下发</Tag>
             </div>
           </template>
-          <div class="flex flex-col divide-y divide-gray-100 dark:divide-gray-700">
+          <div class="flex flex-col divide-y divide-border">
             <div
               v-for="n in g.nodes"
               :key="n.id"
@@ -243,19 +281,17 @@ function onProgressClosed() {
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="font-medium">{{ n.name }}</span>
-                  <Tag class="!m-0" :color="STATUS_COLOR[n.status]">
-                    {{ STATUS_TEXT[n.status] ?? n.status }}
+                  <Tag class="!m-0" :color="TONE_TAG[nodeStatusMeta(n.status).tone]">
+                    {{ nodeStatusMeta(n.status).label }}
                   </Tag>
-                  <Tag class="!m-0" color="geekblue">
-                    {{ n.eventCount }} 项变更事件
-                  </Tag>
+                  <Tag class="!m-0">{{ n.eventCount }} 项变更事件</Tag>
                 </div>
-                <div class="mt-1 text-xs text-gray-400 dark:text-gray-500">
+                <div class="mt-1 text-xs text-muted-foreground">
                   {{ n.host }} · 最近变更
                   {{ n.lastChangeAt ?? '—' }}
                 </div>
               </div>
-              <div class="shrink-0">
+              <div class="flex shrink-0 items-center gap-2">
                 <Button size="small" type="link" @click="viewDiff(n)">
                   查看差异
                 </Button>
@@ -268,25 +304,6 @@ function onProgressClosed() {
         </Card>
       </div>
     </Spin>
-
-    <div
-      v-if="checked.ids.length"
-      class="fixed right-8 bottom-6 z-50 flex items-center gap-3 rounded-lg border border-gray-200 bg-white px-4 py-2.5 shadow-lg dark:border-gray-700 dark:bg-gray-800"
-    >
-      <span class="text-sm">
-        已选 <b>{{ checked.ids.length }}</b> 个实例
-      </span>
-      <Button
-        v-access:code="'orp:publish'"
-        :loading="publishing"
-        danger
-        type="primary"
-        @click="batchPublish"
-      >
-        预检并下发
-      </Button>
-      <Button type="text" @click="checked.ids = []">取消</Button>
-    </div>
 
     <DiffView @published="onPublished" />
     <ProgressView @settled="onSettled" @closed="onProgressClosed" />

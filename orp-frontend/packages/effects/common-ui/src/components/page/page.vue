@@ -83,7 +83,8 @@ const contentStyle = computed<StyleValue>(() => {
       :class="
         cn(
           autoContentHeight ? 'min-h-0 flex-1 overflow-y-auto' : 'flex-1',
-          'p-4',
+          // 与页头 / 页脚的 px-6 对齐：内容区左右 24，标题与内容左边界落在同一条线上。
+          'p-6',
           contentClass,
         )
       "

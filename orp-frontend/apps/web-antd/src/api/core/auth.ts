@@ -5,6 +5,8 @@ import { baseRequestClient, requestClient } from '#/api/request';
 export namespace AuthApi {
   /** 登录接口参数 */
   export interface LoginParams {
+    /** 服务端签发的一次性验证码票据（开启验证码时必填） */
+    captchaTicket?: string;
     /** OTP 动态口令（开启两步验证后必填） */
     otpCode?: string;
     password?: string;
@@ -14,6 +16,8 @@ export namespace AuthApi {
   /** 登录接口返回值 */
   export interface LoginResult {
     accessToken: string;
+    previousLoginAt?: string | null;
+    previousLoginIP?: string | null;
   }
 
   export interface LoginConfig {
@@ -27,6 +31,12 @@ export namespace AuthApi {
     data: string;
     status: number;
   }
+
+  /** 服务端签发的一次性验证码票据 */
+  export interface CaptchaChallenge {
+    expiresInSeconds: number;
+    ticket: string;
+  }
 }
 
 /**
@@ -34,6 +44,18 @@ export namespace AuthApi {
  */
 export async function loginApi(data: AuthApi.LoginParams) {
   return requestClient.post<AuthApi.LoginResult>('/auth/login', data);
+}
+
+/**
+ * 获取服务端签发的一次性验证码票据。
+ * 验证码不再由客户端布尔值声明，而是由控制面签发、绑定客户端 IP 且只能使用一次。
+ */
+export async function getCaptchaChallengeApi() {
+  return requestClient.get<AuthApi.CaptchaChallenge>('/auth/captcha');
+}
+
+export function heartbeatSessionApi() {
+  return requestClient.post('/auth/session/heartbeat');
 }
 
 /** 获取登录页用户名和验证码开关；密码预填默认关闭。 */

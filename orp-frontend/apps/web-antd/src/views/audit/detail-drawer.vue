@@ -7,32 +7,13 @@ import { useVbenDrawer } from '@vben/common-ui';
 
 import { Descriptions, DescriptionsItem, Tag } from 'ant-design-vue';
 
+import { TONE_TAG } from '#/utils/status';
+
+import { auditActionMeta, auditModuleText } from './meta';
+
 defineOptions({ name: 'AuditDetailDrawer' });
 
 const record = ref<AuditLog>();
-
-const MODULE_TEXT: Record<string, string> = {
-  center: '中心管理',
-  dns: 'DNS 解析器',
-  http: 'HTTP 流量',
-  node: '节点实例',
-  stream: 'Stream 流量',
-  tls: 'TLS 证书',
-};
-
-const ACTION_COLOR: Record<string, string> = {
-  create: 'green',
-  delete: 'red',
-  offline: 'orange',
-  update: 'blue',
-};
-
-const ACTION_TEXT: Record<string, string> = {
-  create: '新增',
-  delete: '删除',
-  offline: '下线',
-  update: '修改',
-};
 
 const [Drawer, drawerApi] = useVbenDrawer<{ record?: AuditLog }>({
   class: 'w-[560px]',
@@ -60,20 +41,20 @@ const [Drawer, drawerApi] = useVbenDrawer<{ record?: AuditLog }>({
         {{ record.operator }}（{{ record.ip }}）
       </DescriptionsItem>
       <DescriptionsItem label="变更模块">
-        <Tag color="geekblue">{{ MODULE_TEXT[record.module] ?? record.module }}</Tag>
+        <Tag>{{ auditModuleText(record.module) }}</Tag>
       </DescriptionsItem>
       <DescriptionsItem label="操作类型">
-        <Tag :color="ACTION_COLOR[record.action]">
-          {{ ACTION_TEXT[record.action] ?? record.action }}
+        <Tag :color="TONE_TAG[auditActionMeta(record.action).tone]">
+          {{ auditActionMeta(record.action).label }}
         </Tag>
       </DescriptionsItem>
       <DescriptionsItem label="目标资源">
-        <code class="rounded bg-gray-100 px-1.5 py-0.5 text-xs dark:bg-gray-800">
+        <code class="rounded bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground">
           {{ record.target }}
         </code>
       </DescriptionsItem>
       <DescriptionsItem label="变更详情">
-        <p class="mb-0 leading-6 text-gray-700 dark:text-gray-300">
+        <p class="mb-0 leading-6 text-foreground">
           {{ record.detail }}
         </p>
       </DescriptionsItem>

@@ -4,6 +4,8 @@
  */
 import type { EChartsOption } from 'echarts';
 
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+
 import { BarChart, LineChart, PieChart } from 'echarts/charts';
 import {
   DataZoomInsideComponent,
@@ -15,7 +17,11 @@ import {
 } from 'echarts/components';
 import * as echarts from 'echarts/core';
 import { CanvasRenderer } from 'echarts/renderers';
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+
+const props = defineProps<{
+  height?: string;
+  option: EChartsOption;
+}>();
 
 echarts.use([
   BarChart,
@@ -29,11 +35,6 @@ echarts.use([
   DataZoomSliderComponent,
   CanvasRenderer,
 ]);
-
-const props = defineProps<{
-  height?: string;
-  option: EChartsOption;
-}>();
 
 const el = ref<HTMLDivElement>();
 let chart: echarts.ECharts | null = null;

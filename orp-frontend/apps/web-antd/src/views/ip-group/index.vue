@@ -1,18 +1,26 @@
 <script lang="ts" setup>
-import type { OrpIpGroup } from '#/api';
 import type { VbenFormProps } from '#/adapter/form';
 import type { VxeGridProps } from '#/adapter/vxe-table';
+import type { OrpIpGroup } from '#/api';
 
 import { Page, useVbenModal } from '@vben/common-ui';
 
-import { Button, Modal as AntModal, Tag, Tooltip } from 'ant-design-vue';
+import { Button, Tag, Tooltip } from 'ant-design-vue';
+import dayjs from 'dayjs';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { deleteIpGroupApi, listIpGroupsApi } from '#/api';
+import { confirmRemoval, EMPTY_VALUE } from '#/utils/ui';
 
 import IpGroupFormModal from './form-modal.vue';
 
 defineOptions({ name: 'IpGroupManagement' });
+
+/** 时间精确到秒：YYYY-MM-DD HH:mm:ss */
+function formatDateTime(value?: string): string {
+  const parsed = dayjs(value);
+  return value && parsed.isValid() ? parsed.format('YYYY-MM-DD HH:mm:ss') : EMPTY_VALUE;
+}
 
 const formOptions: VbenFormProps = {
   collapsed: false,
@@ -21,10 +29,10 @@ const formOptions: VbenFormProps = {
       component: 'Input',
       componentProps: {
         allowClear: true,
-        placeholder: '按组名称关键字检索',
+        placeholder: '按组名称筛选',
       },
       fieldName: 'keyword',
-      label: '组名称',
+      label: '关键词',
     },
   ],
   submitOnChange: true,
@@ -47,7 +55,12 @@ const gridOptions: VxeGridProps<OrpIpGroup> = {
       slots: { default: 'members' },
       title: '成员 IP / CIDR',
     },
-    { field: 'updatedAt', width: 170, title: '更新时间' },
+    {
+      field: 'updatedAt',
+      slots: { default: 'updatedAt' },
+      title: '更新时间',
+      width: 170,
+    },
     {
       field: 'action',
       fixed: 'right',
@@ -56,6 +69,7 @@ const gridOptions: VxeGridProps<OrpIpGroup> = {
       width: 150,
     },
   ],
+  emptyText: '暂无 IP 组',
   height: 'auto',
   minHeight: 480,
   pagerConfig: {},
@@ -88,11 +102,9 @@ function onEdit(row: OrpIpGroup) {
 }
 
 function onDelete(row: OrpIpGroup) {
-  AntModal.confirm({
-    content:
-      '删除后已有策略中导入过的 IP 项不受影响，仅无法再从该组继续导入。',
-    okButtonProps: { danger: true },
-    okText: '确认删除',
+  confirmRemoval({
+    detail: '删除后已有策略中导入过的 IP 项不受影响，仅无法再从该组继续导入',
+    label: `IP 组「${row.name}」`,
     onOk: async () => {
       try {
         await deleteIpGroupApi(row.id);
@@ -101,7 +113,6 @@ function onDelete(row: OrpIpGroup) {
         // 错误提示由请求拦截器统一处理
       }
     },
-    title: `确认删除 IP 组「${row.name}」？`,
   });
 }
 </script>
@@ -112,21 +123,20 @@ function onDelete(row: OrpIpGroup) {
     description="统一维护常用 IP / CIDR 网段分组，供 HTTP Server、Stream Server 与 Location 路由的 IP 访问控制策略快捷导入复用。"
     title="IP 组管理"
   >
-    <Grid table-title="IP 组列表">
+    <Grid>
       <template #toolbar-tools>
         <Button v-access:code="'orp:config:write'" type="primary" @click="onCreate">新增 IP 组</Button>
       </template>
-      <template #count="{ row }">{{ row.members.length }} 项</template>
+      <template #count="{ row }">
+        <span class="orp-mono text-xs">{{ row.members.length }} 条</span>
+      </template>
       <template #members="{ row }">
-        <Tooltip
-          v-if="row.members.length > 4"
-          :title="row.members.join('、')"
-        >
+        <Tooltip v-if="row.members.length > 4" :title="row.members.join('、')">
           <div class="flex flex-wrap items-center gap-1">
             <Tag v-for="item in row.members.slice(0, 4)" :key="item" class="text-xs">
               {{ item }}
             </Tag>
-            <Tag class="text-xs">+{{ row.members.length - 4 }}</Tag>
+            <Tag class="text-xs">还有 {{ row.members.length - 4 }} 条</Tag>
           </div>
         </Tooltip>
         <div v-else class="flex flex-wrap items-center gap-1">
@@ -134,6 +144,9 @@ function onDelete(row: OrpIpGroup) {
             {{ item }}
           </Tag>
         </div>
+      </template>
+      <template #updatedAt="{ row }">
+        <span class="orp-mono text-xs">{{ formatDateTime(row.updatedAt) }}</span>
       </template>
       <template #action="{ row }">
         <Button v-access:code="'orp:config:write'" size="small" type="link" @click="onEdit(row)">编辑</Button>

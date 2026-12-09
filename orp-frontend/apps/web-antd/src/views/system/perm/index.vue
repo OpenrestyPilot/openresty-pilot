@@ -5,7 +5,7 @@ import { computed, onMounted, ref } from 'vue';
 
 import { Page } from '@vben/common-ui';
 
-import { Card, Input, Tag } from 'ant-design-vue';
+import { Card, Empty, Input, Tag } from 'ant-design-vue';
 
 import { listRbacPermissionsApi } from '#/api';
 
@@ -19,6 +19,8 @@ onMounted(async () => {
   loading.value = true;
   try {
     tree.value = await listRbacPermissionsApi();
+  } catch {
+    // 错误提示由请求拦截器统一处理
   } finally {
     loading.value = false;
   }
@@ -69,16 +71,16 @@ const actionCount = computed(() => countType(tree.value, 'action'));
     description="平台全部菜单与操作点权限的唯一定义源；角色分配权限时从这里选择。"
   >
     <div class="flex flex-col gap-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2 text-sm text-gray-500">
-          <Tag color="blue">菜单节点 {{ menuCount }} 个</Tag>
-          <Tag color="cyan">操作点 {{ actionCount }} 个</Tag>
-          <Tag color="purple">权限键合计 {{ totalKeys }} 个</Tag>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="text-muted-foreground flex items-center gap-2 text-sm">
+          <Tag>菜单节点 {{ menuCount }} 个</Tag>
+          <Tag>操作点 {{ actionCount }} 个</Tag>
+          <Tag>权限键合计 {{ totalKeys }} 个</Tag>
         </div>
         <Input
           v-model:value="keyword"
           allow-clear
-          class="!w-64"
+          class="!w-60"
           placeholder="按名称或权限标识搜索"
         />
       </div>
@@ -88,16 +90,16 @@ const actionCount = computed(() => countType(tree.value, 'action'));
           <div
             v-for="node in filteredTree"
             :key="node.key"
-            class="rounded-lg border border-gray-200 dark:border-gray-700"
+            class="rounded-lg border border-border"
           >
-            <div class="flex items-center justify-between border-b border-gray-100 px-3 py-2 dark:border-gray-800">
+            <div class="flex items-center justify-between border-b border-border px-3 py-2">
               <span class="flex items-center gap-2">
-                <Tag class="!m-0" :color="node.type === 'menu' ? 'blue' : 'cyan'">
+                <Tag class="!m-0">
                   {{ node.type === 'menu' ? '菜单' : '操作点' }}
                 </Tag>
                 <span class="text-sm font-medium">{{ node.title }}</span>
               </span>
-              <span class="font-mono text-xs text-gray-400">{{ node.key }}</span>
+              <span class="orp-mono text-muted-foreground text-xs">{{ node.key }}</span>
             </div>
             <div class="space-y-1.5 px-3 py-2">
               <!-- 系统管理三级结构 -->
@@ -105,19 +107,18 @@ const actionCount = computed(() => countType(tree.value, 'action'));
                 <div
                   v-for="sub in node.children ?? []"
                   :key="sub.key"
-                  class="rounded bg-gray-50 p-2 dark:bg-gray-800/60"
+                  class="bg-muted rounded p-2"
                 >
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-medium">{{ sub.title }}</span>
-                    <span class="font-mono text-xs text-gray-400">{{ sub.key }}</span>
+                    <span class="orp-mono text-muted-foreground text-xs">{{ sub.key }}</span>
                   </div>
                   <div class="mt-1 flex flex-wrap gap-x-3 gap-y-1">
                     <span
                       v-for="leaf in sub.children ?? []"
                       :key="leaf.key"
-                      class="inline-flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300"
+                      class="text-muted-foreground text-xs"
                     >
-                      <span class="h-1 w-1 rounded-full bg-emerald-500" />
                       {{ leaf.title }}
                     </span>
                   </div>
@@ -130,19 +131,19 @@ const actionCount = computed(() => countType(tree.value, 'action'));
                   :key="child.key"
                   class="flex items-center justify-between"
                 >
-                  <span class="inline-flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300">
-                    <span class="h-1 w-1 rounded-full bg-emerald-500" />
-                    {{ child.title }}
-                  </span>
-                  <span class="font-mono text-xs text-gray-400">{{ child.key }}</span>
+                  <span class="text-muted-foreground text-xs">{{ child.title }}</span>
+                  <span class="orp-mono text-muted-foreground text-xs">{{ child.key }}</span>
                 </div>
               </template>
             </div>
           </div>
         </div>
-        <div v-if="!loading && filteredTree.length === 0" class="py-10 text-center text-sm text-gray-400">
-          未命中任何权限节点
-        </div>
+        <Empty
+          v-if="!loading && filteredTree.length === 0"
+          :image="Empty.PRESENTED_IMAGE_SIMPLE"
+          class="orp-empty"
+          description="未匹配到权限节点"
+        />
       </Card>
     </div>
   </Page>

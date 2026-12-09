@@ -4,23 +4,25 @@ import type { Certificate } from '#/api';
 import { computed, reactive, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
-
-import { Alert, message } from 'ant-design-vue';
 import { useAccessStore } from '@vben/stores';
 
+import { Alert, message } from 'ant-design-vue';
+import dayjs from 'dayjs';
+
 import { useVbenForm, z } from '#/adapter/form';
-import { createCertificateApi, updateCertificateApi, listCentersApi } from '#/api';
-import { parseCertificate } from '#/utils/x509';
+import { createCertificateApi, listCentersApi, updateCertificateApi } from '#/api';
 import { useDirtyGuard } from '#/composables/use-dirty-guard';
+import { EMPTY_VALUE } from '#/utils/ui';
+import { parseCertificate } from '#/utils/x509';
 
 defineOptions({ name: 'TlsFormModal' });
+
+const emit = defineEmits<{ success: [] }>();
 
 const canReadSecrets = computed(() => {
   const codes = useAccessStore().accessCodes;
   return codes.includes('*') || codes.includes('orp:secrets:read');
 });
-
-const emit = defineEmits<{ success: [] }>();
 
 const isEdit = ref(false);
 const editId = ref(0);
@@ -42,8 +44,20 @@ const parsed = reactive<{
 
 const { markDirty, onBeforeClose, resetDirty } = useDirtyGuard();
 
+/** 有效期只到天：YYYY-MM-DD */
+function formatDate(value?: string): string {
+  const parsed = dayjs(value);
+  return value && parsed.isValid() ? parsed.format('YYYY-MM-DD') : EMPTY_VALUE;
+}
+
+/** 全表单同一 label 宽度，字段宽度与间距落在 4px 网格。 */
+const LABEL_CLASS = 'w-24 min-w-24 whitespace-nowrap';
+
 const [Form, formApi] = useVbenForm({
-  commonConfig: { componentProps: { class: 'w-full' } },
+  commonConfig: {
+    componentProps: { class: 'w-full' },
+    labelClass: LABEL_CLASS,
+  },
   handleValuesChange: async (values, fields) => {
     markDirty();
     // 粘贴公钥证书后自动解析有效期与关联域名
@@ -75,7 +89,7 @@ const [Form, formApi] = useVbenForm({
     },
     {
       component: 'Input',
-      componentProps: { disabled: true, placeholder: '粘贴公钥证书后自动填充' },
+      componentProps: { disabled: true, placeholder: '由公钥证书解析' },
       fieldName: 'domains',
       label: '关联域名',
       rules: z.string().min(1, { message: '请先粘贴公钥证书以解析关联域名' }),
@@ -278,9 +292,9 @@ async function onSubmit(values: Record<string, any>) {
     message.warning('请选择完整的有效期范围');
     return;
   }
-  const notBefore = typeof range[0] === 'string' ? range[0] : String(range[0]);
-  const notAfter = typeof range[1] === 'string' ? range[1] : String(range[1]);
-  if (Date.parse(notAfter) <= Date.parse(notBefore)) {
+  const notBefore = dayjs(range[0]);
+  const notAfter = dayjs(range[1]);
+  if (!notBefore.isValid() || !notAfter.isValid() || !notAfter.isAfter(notBefore)) {
     message.warning('有效期范围不正确：结束时间必须晚于开始时间');
     return;
   }
@@ -297,8 +311,8 @@ async function onSubmit(values: Record<string, any>) {
       centerScope,
       domains: String(values.domains),
       name: String(values.name),
-      notAfter: notAfter.slice(0, 19).replaceAll('T', ' '),
-      notBefore: notBefore.slice(0, 19).replaceAll('T', ' '),
+      notAfter: notAfter.format('YYYY-MM-DD HH:mm:ss'),
+      notBefore: notBefore.format('YYYY-MM-DD HH:mm:ss'),
       privateKey: String(values.privateKey),
     };
     if (isEdit.value) {
@@ -328,12 +342,20 @@ async function onSubmit(values: Record<string, any>) {
       show-icon
       type="info"
     />
-    <div v-if="parsed.error" class="mb-2 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-600 dark:border-red-900 dark:bg-red-950 dark:text-red-400">
-      {{ parsed.error }}
-    </div>
-    <div v-else-if="parsed.domains" class="mb-2 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-400">
-      解析成功：CN = {{ parsed.subjectCn || '-' }}；SAN 域名 {{ parsed.domains }}；有效期 {{ parsed.notBefore.slice(0, 10) }} ~ {{ parsed.notAfter.slice(0, 10) }}
-    </div>
+    <Alert
+      v-if="parsed.error"
+      class="mb-4"
+      :message="parsed.error"
+      show-icon
+      type="error"
+    />
+    <Alert
+      v-else-if="parsed.domains"
+      class="mb-4"
+      :message="`解析完成：CN ${parsed.subjectCn || EMPTY_VALUE}；SAN 域名 ${parsed.domains}；有效期 ${formatDate(parsed.notBefore)} ~ ${formatDate(parsed.notAfter)}`"
+      show-icon
+      type="success"
+    />
     <Form />
   </Modal>
 </template>

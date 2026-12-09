@@ -29,6 +29,32 @@ export function updateHttpListenerApi(
   return requestClient.put(`/orp/http-listeners/${id}`, data);
 }
 
+/** 专家视图：只读预览平台为该站点生成的 nginx 片段 */
+export interface HttpListenerPreview {
+  config: string;
+  directives?: OrpDirective[];
+  domain: string;
+  files: string[];
+  httpPrelude: string;
+  mode: string;
+  routeCount: number;
+  serverBlock: string;
+}
+
+export function getHttpListenerPreviewApi(
+  id: number,
+): Promise<HttpListenerPreview> {
+  return requestClient.get(`/orp/http-listeners/${id}/preview`);
+}
+
+/** 专家接管：保存站点级 server 指令与接管标记（只动这两项，其余配置不变） */
+export function updateHttpListenerExpertApi(
+  id: number,
+  data: { directives: OrpDirective[]; expertManaged: boolean },
+): Promise<HttpListener> {
+  return requestClient.put(`/orp/http-listeners/${id}/expert`, data);
+}
+
 export function deleteHttpListenerApi(id: number): Promise<null> {
   return requestClient.delete(`/orp/http-listeners/${id}`);
 }

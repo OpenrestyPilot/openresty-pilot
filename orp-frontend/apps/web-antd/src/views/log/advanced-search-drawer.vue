@@ -4,7 +4,15 @@ import { reactive } from 'vue';
 
 import { useVbenDrawer } from '@vben/common-ui';
 
-import { Alert, Button, Card, Input, Select, Tag } from 'ant-design-vue';
+import {
+  Alert,
+  Button,
+  Card,
+  Input,
+  InputNumber,
+  Select,
+  Tag,
+} from 'ant-design-vue';
 
 defineOptions({ name: 'LogAdvancedSearchDrawer' });
 
@@ -23,9 +31,18 @@ const CODE_OPTIONS = [200, 201, 204, 301, 302, 304, 400, 401, 403, 404, 408, 429
   (c) => ({ label: String(c), value: c }),
 );
 
-const draft = reactive<AdvQuery & { excludeInput: string; includeInput: string }>({
-  codeMax: null,
-  codeMin: null,
+/** 抽屉内部草稿：区间用 undefined 表示未填，InputNumber 不接受 null。 */
+const draft = reactive<{
+  codeMax: number | undefined;
+  codeMin: number | undefined;
+  codes: number[];
+  exclude: string[];
+  excludeInput: string;
+  include: string[];
+  includeInput: string;
+}>({
+  codeMax: undefined,
+  codeMin: undefined,
   codes: [],
   exclude: [],
   excludeInput: '',
@@ -61,8 +78,8 @@ function addExclude() {
 
 function resetAll() {
   draft.codes = [];
-  draft.codeMin = null;
-  draft.codeMax = null;
+  draft.codeMin = undefined;
+  draft.codeMax = undefined;
   draft.include = [];
   draft.exclude = [];
   draft.includeInput = '';
@@ -78,8 +95,8 @@ const [Drawer, drawerApi] = useVbenDrawer<{ query?: AdvQuery }>({
       const q = drawerApi.getData()?.query;
       const n = normalize(q ?? {});
       draft.codes = [...n.codes];
-      draft.codeMin = n.codeMin;
-      draft.codeMax = n.codeMax;
+      draft.codeMin = n.codeMin ?? undefined;
+      draft.codeMax = n.codeMax ?? undefined;
       draft.include = [...n.include];
       draft.exclude = [...n.exclude];
       draft.includeInput = '';
@@ -99,7 +116,7 @@ function onApply() {
   <Drawer>
     <div class="flex flex-col gap-4">
       <Alert
-        message="条件实时作用于日志缓冲区，命中关键词将黄色高亮；清除后恢复全量显示。"
+        message="包含词任一命中即保留，排除词任一命中即剔除；命中关键词只以底色高亮，清除条件后恢复全量显示。"
         show-icon
         type="info"
       />
@@ -108,7 +125,7 @@ function onApply() {
       <Card size="small" title="状态码过滤">
         <div class="flex flex-col gap-3">
           <div>
-            <div class="mb-1.5 text-xs text-gray-500">多选（命中任一状态码）</div>
+            <div class="mb-1.5 text-xs text-muted-foreground">命中任一状态码</div>
             <Select
               v-model:value="draft.codes"
               :options="CODE_OPTIONS"
@@ -119,7 +136,7 @@ function onApply() {
             />
           </div>
           <div>
-            <div class="mb-1.5 text-xs text-gray-500">区间（最小/最大，可单边）</div>
+            <div class="mb-1.5 text-xs text-muted-foreground">状态码区间，可只填单边</div>
             <div class="flex items-center gap-2">
               <InputNumber
                 v-model:value="draft.codeMin"
@@ -128,7 +145,7 @@ function onApply() {
                 class="!w-full"
                 placeholder="最小"
               />
-              <span class="text-gray-400">—</span>
+              <span class="text-muted-foreground">—</span>
               <InputNumber
                 v-model:value="draft.codeMax"
                 :max="599"
@@ -142,7 +159,7 @@ function onApply() {
       </Card>
 
       <!-- 包含关键词 -->
-      <Card size="small" title="关键词 · 包含（任一命中即保留）">
+      <Card size="small" title="包含关键词">
         <div class="flex gap-2">
           <Input
             v-model:value="draft.includeInput"
@@ -156,17 +173,16 @@ function onApply() {
             v-for="w in draft.include"
             :key="w"
             closable
-            color="green"
             @close="draft.include = draft.include.filter((x) => x !== w)"
           >
             {{ w }}
           </Tag>
-          <span v-if="draft.include.length === 0" class="text-xs text-gray-400">未设置，默认不过滤</span>
+          <span v-if="draft.include.length === 0" class="text-xs text-muted-foreground">未设置，默认不过滤</span>
         </div>
       </Card>
 
       <!-- 排除关键词 -->
-      <Card size="small" title="关键词 · 排除（任一命中即剔除）">
+      <Card size="small" title="排除关键词">
         <div class="flex gap-2">
           <Input
             v-model:value="draft.excludeInput"
@@ -180,12 +196,11 @@ function onApply() {
             v-for="w in draft.exclude"
             :key="w"
             closable
-            color="red"
             @close="draft.exclude = draft.exclude.filter((x) => x !== w)"
           >
             {{ w }}
           </Tag>
-          <span v-if="draft.exclude.length === 0" class="text-xs text-gray-400">未设置，默认不过滤</span>
+          <span v-if="draft.exclude.length === 0" class="text-xs text-muted-foreground">未设置，默认不过滤</span>
         </div>
       </Card>
     </div>

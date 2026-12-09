@@ -5,16 +5,19 @@ import { ref, watch } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { AutoComplete, Button, Input, message, Tag, Tooltip } from 'ant-design-vue';
+import { PlusOutlined } from '@ant-design/icons-vue';
+import { AutoComplete, Button, Empty, Input, message, Tooltip } from 'ant-design-vue';
 
 import { useVbenForm, z } from '#/adapter/form';
 import { createNodeApi, listCentersApi, updateNodeApi } from '#/api';
 import { useDirtyGuard } from '#/composables/use-dirty-guard';
+import { useViewMode } from '#/composables/use-view-mode';
+import { NODE_STATUS_OPTIONS } from '#/utils/status';
 
 defineOptions({ name: 'NodeFormModal' });
 
 const emit = defineEmits<{ success: [record?: NodeItem] }>();
-
+const { isExpert } = useViewMode();
 const isEdit = ref(false);
 const editId = ref(0);
 
@@ -100,13 +103,8 @@ const [Form, formApi] = useVbenForm({
         showSearch: true,
 
         optionFilterProp: 'label',
-        options: [
-          { label: '运行中（running）', value: 'running' },
-          { label: '已暂停（paused）', value: 'paused' },
-          { label: '已停止（stopped）', value: 'stopped' },
-          { label: '维护中（maintenance）', value: 'maintenance' },
-        ],
-        placeholder: '请选择运行状态',
+        options: NODE_STATUS_OPTIONS,
+        placeholder: '选择运行状态',
       },
       fieldName: 'status',
       label: '运行状态',
@@ -301,23 +299,28 @@ async function onSubmit(values: Record<string, any>) {
       <Form />
     </div>
 
-    <!-- 根指令（main 上下文） -->
-    <div class="mt-4 px-1">
+    <!-- 根指令（main 上下文）：只有专家视图开放 -->
+    <div v-if="isExpert" class="mt-4 px-1">
       <div class="mb-2 flex items-center justify-between">
         <Tooltip
           title="nginx.conf 最外层 main 上下文指令（如 worker_processes、error_log）。配置将随版本发布渲染进节点主配置，留空则不生成。"
         >
           <span class="text-sm font-medium">根指令（main 上下文）</span>
         </Tooltip>
-        <Button size="small" type="dashed" @click="addDirective">+ 添加指令</Button>
+        <Button size="small" type="dashed" @click="addDirective">
+          <template #icon><PlusOutlined /></template>
+          添加指令
+        </Button>
       </div>
       <div class="max-h-60 space-y-2 overflow-y-auto pr-1">
         <div
           v-for="(directive, index) in editDirectives"
           :key="index"
-          class="flex flex-wrap items-center gap-2 rounded border border-gray-200 bg-gray-50 p-2 dark:border-gray-700 dark:bg-gray-800"
+          class="flex flex-wrap items-center gap-2 rounded border border-border bg-muted p-2"
         >
-          <Tag class="shrink-0" color="blue">#{{ index + 1 }}</Tag>
+          <span class="orp-mono shrink-0 text-xs text-muted-foreground">
+            第 {{ index + 1 }} 条
+          </span>
           <AutoComplete
             v-model:value="directive.name"
             :filter-option="filterOption"
@@ -336,12 +339,12 @@ async function onSubmit(values: Record<string, any>) {
             删除
           </Button>
         </div>
-        <div
+        <Empty
           v-if="editDirectives.length === 0"
-          class="py-4 text-center text-xs text-gray-400"
-        >
-          暂无根指令，点击「+ 添加指令」开始配置
-        </div>
+          :image="Empty.PRESENTED_IMAGE_SIMPLE"
+          class="orp-empty"
+          description="暂无根指令"
+        />
       </div>
     </div>
   </Modal>

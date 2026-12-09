@@ -19,7 +19,6 @@ import {
   Input,
   InputNumber,
   message,
-  Popconfirm,
   RadioGroup,
   Select,
   Space,
@@ -30,10 +29,14 @@ import {
 
 import { listIpGroupsApi, listUpstreamGroupsApi, updateHttpListenerApi } from '#/api';
 import { useDirtyGuard } from '#/composables/use-dirty-guard';
+import { useViewMode } from '#/composables/use-view-mode';
+import { confirmRemoval } from '#/utils/ui';
 
 defineOptions({ name: 'HttpRoutesDrawer' });
 
 const emit = defineEmits<{ success: [] }>();
+
+const { isExpert } = useViewMode();
 
 const { markDirty, onBeforeClose, resetDirty } = useDirtyGuard();
 
@@ -264,7 +267,14 @@ function addRoute() {
 }
 
 function removeRoute(index: number) {
-  routes.splice(index, 1);
+  const route = routes[index];
+  confirmRemoval({
+    detail: '保存后该 Location 及其块指令、IP 策略一并移除',
+    label: `Location「${route?.path?.trim() || '未填写路径'}」`,
+    onOk: () => {
+      routes.splice(index, 1);
+    },
+  });
 }
 
 function addRouteDirective(route: LocationRule) {
@@ -273,7 +283,20 @@ function addRouteDirective(route: LocationRule) {
 }
 
 function removeRouteDirective(route: LocationRule, index: number) {
-  route.directives?.splice(index, 1);
+  const directive = route.directives?.[index];
+  confirmRemoval({
+    detail: '仅从当前 Location 移除，保存后生效',
+    label: `块指令「${directive?.name?.trim() || '未命名'}」`,
+    onOk: () => {
+      route.directives?.splice(index, 1);
+    },
+  });
+}
+
+/** 行头 location 文本：prefix 只显示路径，其余带上匹配方式 */
+function locationHead(route: LocationRule) {
+  const path = route.path || '未填写路径';
+  return route.matchType === 'prefix' ? path : `${route.matchType} ${path}`;
 }
 
 function filterOption(input: string, option: { label: string }) {
@@ -445,34 +468,37 @@ async function onSave() {
   <Drawer class="w-[880px]">
     <div class="flex flex-col gap-3">
       <div class="flex items-center justify-between">
-        <span class="text-xs text-gray-500">
-          在域名 {{ listener?.domain }} 下维护 Location 路由，三类互斥：代理转发 / 静态资源 / 直接返回
+        <span class="text-xs text-muted-foreground">
+          域名 {{ listener?.domain }} · 三类路由互斥：代理转发 / 静态资源 / 直接返回
         </span>
         <Button size="small" type="primary" @click="addRoute">添加 Location</Button>
       </div>
 
-      <div class="flex gap-2 text-xs">
-        <Tag color="blue">代理 {{ stats.proxy }}</Tag>
-        <Tag color="green">静态 {{ stats.statics }}</Tag>
-        <Tag color="orange">直返 {{ stats.direct }}</Tag>
-        <Tag>合计 {{ routes.length }}</Tag>
+      <div class="flex flex-wrap gap-2 text-xs">
+        <Tag class="m-0">代理 {{ stats.proxy }}</Tag>
+        <Tag class="m-0">静态 {{ stats.statics }}</Tag>
+        <Tag class="m-0">直返 {{ stats.direct }}</Tag>
+        <Tag class="m-0">合计 {{ routes.length }}</Tag>
       </div>
 
-      <Empty v-if="routes.length === 0" description="暂无 Location 路由" />
+      <Empty
+        v-if="routes.length === 0"
+        :image="Empty.PRESENTED_IMAGE_SIMPLE"
+        class="orp-empty"
+        description="暂无 Location 路由"
+      />
 
       <div
         v-for="(route, index) in routes"
         :key="route.id"
-        class="rounded border border-gray-200 p-3 dark:border-gray-700"
+        class="rounded-lg border border-border p-4"
       >
         <div class="mb-2 flex items-center gap-2">
-          <Tag :color="route.type === 'proxy' ? 'blue' : route.type === 'static' ? 'green' : 'orange'">
-            #{{ index + 1 }} {{ typeLabel(route.type) }}
-          </Tag>
-          <span class="flex-1 text-xs text-gray-400">location {{ route.matchType === 'prefix' ? '' : route.matchType + ' ' }}{{ route.path || '(待填写)' }}</span>
-          <Popconfirm title="确认删除该 Location？" @confirm="removeRoute(index)">
-            <Button danger size="small" type="link">删除</Button>
-          </Popconfirm>
+          <Tag class="m-0">{{ typeLabel(route.type) }}</Tag>
+          <span class="flex-1 text-xs text-muted-foreground">
+            location {{ locationHead(route) }}
+          </span>
+          <Button danger size="small" type="link" @click="removeRoute(index)">删除</Button>
         </div>
 
         <div class="grid grid-cols-1 gap-2 md:grid-cols-[1.2fr_1fr_1.8fr]">
@@ -494,7 +520,7 @@ async function onSave() {
         </div>
 
         <div class="mt-2 flex flex-col gap-2 md:flex-row md:items-center">
-          <span class="w-24 shrink-0 text-xs text-gray-500">允许的 HTTP 方法</span>
+          <span class="w-24 shrink-0 text-xs text-muted-foreground">允许的 HTTP 方法</span>
           <Select
             v-model:value="route.allowedMethods"
             :options="HTTP_METHOD_OPTIONS"
@@ -502,7 +528,7 @@ async function onSave() {
             mode="multiple"
             placeholder="不限制方法"
           />
-          <span class="text-xs text-gray-400">留空表示允许所有方法</span>
+          <span class="text-xs text-muted-foreground">留空表示允许所有方法</span>
         </div>
 
         <!-- 代理转发（proxy_pass）：协议 + 上游地址（自适应）+ 超时 同排 -->
@@ -552,7 +578,7 @@ async function onSave() {
           />
           <Tooltip title="autoindex：目录无首页文件时允许列目录">
             <div class="flex items-center gap-1">
-              <span class="text-xs text-gray-500">autoindex</span>
+              <span class="text-xs text-muted-foreground">autoindex</span>
               <Switch v-model:checked="route.autoindex" size="small" />
             </div>
           </Tooltip>
@@ -575,10 +601,10 @@ async function onSave() {
         </div>
 
         <!-- 路由级限流：默认关闭，按客户端 IP 在当前节点限速 -->
-        <div class="mt-2 rounded bg-gray-50 p-2 dark:bg-gray-800/60">
+        <div class="mt-3 rounded-md border border-border bg-muted p-3">
           <div class="flex flex-wrap items-center gap-3">
             <Tooltip title="按 $binary_remote_addr 限制此 Location 的请求速率；共享区仅在单节点内共享，不是跨节点全局配额。">
-              <span class="text-xs font-medium text-gray-600 dark:text-gray-300">路由限流</span>
+              <span class="text-xs font-medium text-foreground">路由限流</span>
             </Tooltip>
             <Switch
               v-model:checked="route.rateLimitEnabled"
@@ -604,7 +630,7 @@ async function onSave() {
                 class="w-40"
               />
               <Tooltip title="开启后突发额度内的请求不排队延迟处理">
-                <div class="flex items-center gap-1 text-xs text-gray-500">
+                <div class="flex items-center gap-1 text-xs text-muted-foreground">
                   <span>突发不延迟</span>
                   <Switch v-model:checked="route.rateLimitNodelay" size="small" />
                 </div>
@@ -613,15 +639,15 @@ async function onSave() {
           </div>
         </div>
 
-        <!-- Location 块指令 -->
-        <div class="mt-2 rounded bg-gray-50 p-2 dark:bg-gray-800/60">
+        <!-- Location 块指令：只有专家视图开放 -->
+        <div v-if="isExpert" class="mt-3 rounded-md border border-border bg-muted p-3">
           <div class="mb-1 flex items-center justify-between">
             <Tooltip
               title="location {} 块内指令（如 proxy_set_header、expires、add_header），仅对当前 Location 生效。"
             >
-              <span class="text-xs font-medium text-gray-600 dark:text-gray-300">块指令（{{ route.directives?.length ?? 0 }}）</span>
+              <span class="text-xs font-medium text-foreground">块指令（{{ route.directives?.length ?? 0 }}）</span>
             </Tooltip>
-            <Button size="small" type="dashed" @click="addRouteDirective(route)">+ 指令</Button>
+            <Button size="small" type="dashed" @click="addRouteDirective(route)">添加指令</Button>
           </div>
           <div
             v-for="(d, di) in route.directives"
@@ -642,20 +668,20 @@ async function onSave() {
               placeholder="取值，如 X-Real-IP $remote_addr"
               size="small"
             />
-            <Button danger size="small" type="link" @click="removeRouteDirective(route, di)">删</Button>
+            <Button danger size="small" type="link" @click="removeRouteDirective(route, di)">删除</Button>
           </div>
-          <div v-if="!route.directives?.length" class="py-1 text-center text-xs text-gray-400">
+          <div v-if="!route.directives?.length" class="py-1 text-center text-xs text-muted-foreground">
             暂无块指令
           </div>
         </div>
 
         <!-- IP 访问控制策略（location {} 块级 allow/deny） -->
-        <div class="mt-2 rounded bg-gray-50 p-2 dark:bg-gray-800/60">
+        <div class="mt-3 rounded-md border border-border bg-muted p-3">
           <div class="mb-1 flex items-center justify-between">
             <Tooltip
               title="location {} 块级 IP 访问控制（allow/deny 指令组）。优先模式决定生成顺序：白名单优先 = allow 规则在前，命中白名单直接放行；黑名单优先 = deny 规则在前，命中黑名单直接拒绝。"
             >
-              <span class="text-xs font-medium text-gray-600 dark:text-gray-300">IP 访问控制策略</span>
+              <span class="text-xs font-medium text-foreground">IP 访问控制策略</span>
             </Tooltip>
             <Switch
               v-model:checked="route.ipPolicy!.enabled"
@@ -666,7 +692,7 @@ async function onSave() {
           </div>
           <template v-if="route.ipPolicy!.enabled">
             <div class="mb-2 flex flex-wrap items-center gap-2">
-              <span class="w-16 shrink-0 text-xs text-gray-500">优先模式</span>
+              <span class="w-16 shrink-0 text-xs text-muted-foreground">优先模式</span>
               <RadioGroup
                 v-model:value="route.ipPolicy!.priority"
                 :options="IP_PRIORITY_OPTIONS"
@@ -675,7 +701,7 @@ async function onSave() {
               />
             </div>
             <div class="mb-2 flex items-center gap-2">
-              <span class="w-16 shrink-0 text-xs text-gray-500">白名单 allow</span>
+              <span class="w-16 shrink-0 text-xs text-muted-foreground">白名单 allow</span>
               <Select
                 v-model:value="route.ipPolicy!.allowList"
                 :open="false"
@@ -697,7 +723,7 @@ async function onSave() {
               />
             </div>
             <div class="flex items-center gap-2">
-              <span class="w-16 shrink-0 text-xs text-gray-500">黑名单 deny</span>
+              <span class="w-16 shrink-0 text-xs text-muted-foreground">黑名单 deny</span>
               <Select
                 v-model:value="route.ipPolicy!.denyList"
                 :open="false"
@@ -719,13 +745,13 @@ async function onSave() {
               />
             </div>
           </template>
-          <div v-else class="py-1 text-center text-xs text-gray-400">
+          <div v-else class="py-1 text-center text-xs text-muted-foreground">
             未启用（不生成 allow / deny 指令）
           </div>
         </div>
       </div>
 
-      <div v-if="upstreamOptions.length === 0" class="text-xs text-orange-500">
+      <div v-if="upstreamOptions.length === 0" class="text-xs text-warning">
         当前尚未录入任何 Upstream 组，代理转发类 Location 需先前往「上游服务器组」模块创建。
       </div>
     </div>

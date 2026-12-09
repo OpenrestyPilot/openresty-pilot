@@ -206,14 +206,79 @@ export interface HttpListener {
   ipPolicy?: OrpIpPolicy;
   domain: string;
   id: number;
+  /** 站点模式：拦截按策略拒绝 / 观察只记录 / 维护统一维护页 */
+  mode?: 'maintenance' | 'observe' | 'protect';
+  /** 站点是否已由专家视图接管（标准视图不覆盖其指令） */
+  expertManaged?: boolean;
+  /** 站点默认限流（路径可覆盖） */
+  rateLimit?: OrpRateLimit;
+  /** 站点 API 名单（不需要手写 location） */
+  apiInventory?: OrpApiInventory;
+  /** 站点地理位置策略：按国家代码放行或拦截 */
+  geoPolicy?: OrpGeoPolicy;
+  /** 维护模式设置：自定义页面、Retry-After 与放行名单 */
+  maintenance?: OrpMaintenanceSettings;
+  /** 访问时间窗口：星期(1~7) + HH:MM 时段；空数组表示全天可访问 */
+  accessWindows?: Array<{ days: number[]; end: string; start: string }>;
+  /** 站点归属节点；为空表示整个中心生效 */
+  nodeId?: null | number;
+  nodeName?: null | string;
   port: number;
   routeCount: number;
   routes: LocationRule[];
   tlsCertId: null | number;
 }
 
+/** 站点地理位置策略：deny 表示命中名单即拒绝，allow 表示只有名单内放行 */
+export interface OrpGeoPolicy {
+  /** 两位国家代码（ISO 3166-1 alpha-2），如 CN、US */
+  countries: string[];
+  enabled: boolean;
+  mode: 'allow' | 'deny';
+}
+
+/** 站点默认限流（server 级）：路径未单独限流时生效 */
+export interface OrpRateLimit {
+  /** 允许的突发请求数 */
+  burst?: number;
+  enabled: boolean;
+  /** 是否对突发请求立即拒绝（不加则排队等待） */
+  nodelay?: boolean;
+  /** 每秒放行的请求数 */
+  ratePerSecond?: number;
+  /** 引用限流档位；设置后以档位数值为准 */
+  profileId?: number;
+}
+
+/** 站点 API 名单条目：方法 + 路径，平台据此放行或拒绝，无需手写 location */
+export interface OrpApiInventoryEntry {
+  matchType?: 'EXACT' | 'PREFIX';
+  method?: string;
+  path: string;
+}
+
+/** 站点 API 名单：开启后未登记的接口直接拒绝（观察模式只记录） */
+export interface OrpApiInventory {
+  enabled: boolean;
+  entries?: OrpApiInventoryEntry[];
+}
+
+export interface OrpMaintenanceSettings {
+  /** 维护模式放行名单（IP / CIDR），命中后仍可访问 */
+  allowlist?: string[];
+  /** 自定义维护页 HTML，留空使用内置默认页；支持 {{siteName}}/{{domain}}/{{port}}/{{retryAfterSec}} */
+  pageHtml?: string;
+  /** 维护响应返回的 Retry-After 秒数 */
+  retryAfterSec?: number;
+}
+
 export interface HttpListenerPayload {
+  apiInventory?: OrpApiInventory;
+  geoPolicy?: OrpGeoPolicy;
+  rateLimit?: OrpRateLimit;
+  maintenance?: OrpMaintenanceSettings;
   centerId: number;
+  nodeId?: null | number;
   directives?: OrpDirective[];
   /** Server 块错误页面覆盖；未配置的状态码继承 HTTP 块默认值 */
   errorPages?: Record<string, string>;
@@ -493,6 +558,8 @@ export interface DashboardTrends {
 
 export interface DashboardTopDomain {
   avgLatencyMs: number;
+  /** 被拦截（403/429/503）的请求数 */
+  blocked?: number;
   domain: string;
   percent: number;
   requests: number;

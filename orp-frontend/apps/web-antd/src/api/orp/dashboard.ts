@@ -6,7 +6,7 @@ import type {
   DashboardTrends,
 } from './types';
 
-import { redirectToLoginOnUnauthorized, requestClient } from '#/api/request';
+import { requestClient } from '#/api/request';
 import { useAccessStore } from '@vben/stores';
 
 export interface DashboardEventSnapshot {
@@ -38,8 +38,7 @@ export async function consumeDashboardEvents(
   });
   if (!response.ok || !response.body) {
     if (response.status === 401) {
-      await redirectToLoginOnUnauthorized();
-      throw new Error('登录状态已失效，正在跳转登录页');
+            throw new Error('登录状态已失效，请重新登录');
     }
     if (response.status === 403) {
       throw new Error('当前账号没有查看大盘的权限');
@@ -69,8 +68,7 @@ export async function consumeDashboardEvents(
         if (event === 'dashboard') onSnapshot(JSON.parse(payload) as DashboardEventSnapshot);
         else if (event === 'dashboard-pending') onPending();
         else if (event === 'dashboard-auth-error') {
-          await redirectToLoginOnUnauthorized();
-          throw new Error('登录状态已失效，正在跳转登录页');
+                    throw new Error('登录状态已失效，请重新登录');
         }
         else if (event === 'dashboard-error') {
           const parsed = JSON.parse(payload) as { message?: string };

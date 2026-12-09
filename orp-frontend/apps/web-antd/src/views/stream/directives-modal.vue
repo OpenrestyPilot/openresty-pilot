@@ -5,10 +5,11 @@ import { onMounted, ref, watch } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
+import { PlusOutlined } from '@ant-design/icons-vue';
 import {
   AutoComplete,
   Button,
-  Divider,
+  Empty,
   Input,
   message,
   Tag,
@@ -241,32 +242,35 @@ const [Modal, modalApi] = useVbenModal({
 <template>
   <Modal class="w-[680px]">
     <div
-      class="mb-3 rounded border border-gray-200 bg-gray-50 p-3 text-xs leading-5 text-gray-500 dark:border-gray-700 dark:bg-gray-800"
+      class="mb-4 rounded border border-border bg-muted p-3 text-xs leading-5 text-muted-foreground"
     >
-      维护 nginx.conf 中 stream {} 上下文内、server 块外的全局指令（如 tcp_nodelay、resolver）与 log_format 日志格式。指令随配置版本下发至各中心节点，半动态 Reload 生效。
+      维护 stream {} 上下文内、server 块外的全局指令与 log_format 日志格式，随配置版本下发至各中心节点，Reload 生效。
     </div>
     <div class="mb-2 flex items-center justify-between">
-      <span class="text-sm font-medium">指令列表（{{ editDirectives.length }} 项）</span>
-      <Button size="small" type="dashed" @click="addDirective">+ 添加指令</Button>
+      <span class="text-sm font-medium">指令列表（{{ editDirectives.length }} 条）</span>
+      <Button size="small" type="dashed" @click="addDirective">
+        <template #icon><PlusOutlined /></template>
+        添加指令
+      </Button>
     </div>
     <div class="max-h-72 space-y-2 overflow-y-auto pr-1">
       <div
         v-for="(directive, index) in editDirectives"
         :key="index"
-        class="flex flex-wrap items-center gap-2 rounded border border-gray-200 bg-gray-50 p-2 dark:border-gray-700 dark:bg-gray-800"
+        class="flex flex-wrap items-center gap-2 rounded border border-border bg-muted p-2"
       >
-        <Tag class="shrink-0" color="blue">#{{ index + 1 }}</Tag>
+        <span class="orp-mono shrink-0 text-xs text-muted-foreground">第 {{ index + 1 }} 条</span>
         <AutoComplete
           v-model:value="directive.name"
           :filter-option="filterOption"
           :options="STREAM_DIRECTIVE_OPTIONS"
-          class="!w-60"
+          class="w-60"
           placeholder="指令名，如 tcp_nodelay"
           size="small"
         />
         <Input
           v-model:value="directive.value"
-          class="!w-56"
+          class="w-56"
           placeholder="取值，如 on / 16k / 5s"
           size="small"
         />
@@ -274,59 +278,52 @@ const [Modal, modalApi] = useVbenModal({
           删除
         </Button>
       </div>
-      <div
+      <Empty
         v-if="editDirectives.length === 0"
-        class="py-4 text-center text-xs text-gray-400"
-      >
-        暂无指令，点击「+ 添加指令」开始配置
-      </div>
+        :image="Empty.PRESENTED_IMAGE_SIMPLE"
+        class="orp-empty"
+        description="暂无 stream 块指令"
+      />
     </div>
 
-    <Divider class="!my-4">
-      <span class="text-xs text-gray-400">log_format 日志格式</span>
-    </Divider>
-
-    <div class="rounded border border-gray-200 p-3 dark:border-gray-700">
-      <div class="mb-2 flex items-center justify-between">
-        <Tooltip
-          title="stream {} 上下文的 log_format 定义，供 server 块 access_log 引用。支持 stream 变量：$remote_addr、$protocol、$status、$bytes_sent、$bytes_received、$session_time 等。"
+    <div class="mt-6 mb-2 flex items-center justify-between">
+      <Tooltip
+        title="stream {} 上下文的 log_format 定义，供 server 块 access_log 引用。支持 stream 变量：$remote_addr、$protocol、$status、$bytes_sent、$bytes_received、$session_time 等。"
+      >
+        <span class="cursor-help text-xs text-muted-foreground">log_format 日志格式</span>
+      </Tooltip>
+      <Button
+        :loading="savingLogFormat"
+        size="small"
+        type="primary"
+        @click="saveLogFormat"
+      >
+        保存日志格式
+      </Button>
+    </div>
+    <div class="flex flex-col gap-2">
+      <Input
+        v-model:value="logFormatName"
+        class="w-64"
+        placeholder="格式名称，如 tcp_main"
+      />
+      <Input.TextArea
+        v-model:value="logFormatValue"
+        :rows="3"
+        placeholder="$remote_addr [$time_local] $protocol $status $bytes_sent $session_time"
+      />
+      <div class="flex flex-wrap gap-1">
+        <Tag
+          v-for="v in LOG_VARIABLES"
+          :key="v"
+          class="orp-mono cursor-pointer select-none text-xs"
+          @click="logFormatValue = `${logFormatValue} ${v}`.trim()"
         >
-          <span class="text-sm font-medium">四层访问日志格式（log_format）</span>
-        </Tooltip>
-        <Button
-          :loading="savingLogFormat"
-          size="small"
-          type="primary"
-          @click="saveLogFormat"
-        >
-          保存日志格式
-        </Button>
+          {{ v }}
+        </Tag>
       </div>
-      <div class="flex flex-col gap-2">
-        <Input
-          v-model:value="logFormatName"
-          class="w-64"
-          placeholder="格式名称，如 tcp_main"
-        />
-        <Input.TextArea
-          v-model:value="logFormatValue"
-          :rows="3"
-          placeholder='$remote_addr [$time_local] $protocol $status $bytes_sent $session_time'
-        />
-        <div class="flex flex-wrap gap-1">
-          <Tag
-            v-for="v in LOG_VARIABLES"
-            :key="v"
-            class="cursor-pointer select-none"
-            color="geekblue"
-            @click="logFormatValue = `${logFormatValue} ${v}`.trim()"
-          >
-            {{ v }}
-          </Tag>
-        </div>
-        <div class="text-xs text-gray-400">
-          点击变量名可快速插入；配置后按「保存日志格式」即时生效。
-        </div>
+      <div class="text-xs text-muted-foreground">
+        点击变量名插入到格式串末尾
       </div>
     </div>
   </Modal>

@@ -15,7 +15,7 @@ const emit = defineEmits<{ confirmed: [nodeIds: number[]] }>();
 
 const loading = ref(false);
 const checking = ref(false);
-const result = ref<PublishPrecheckResult | null>(null);
+const result = ref<null | PublishPrecheckResult>(null);
 const nodeIds = ref<number[]>([]);
 
 const failedItems = () => result.value?.items.filter((x) => !x.passed) ?? [];
@@ -33,7 +33,7 @@ async function runCheck(ids: number[]) {
 }
 
 const [PrecheckModal, modalApi] = useVbenModal<{ nodeIds?: number[] }>({
-  class: 'w-[640px]',
+  class: 'w-[680px]',
   footer: false,
   onOpenChange(isOpen) {
     if (isOpen) {
@@ -77,9 +77,7 @@ function onConfirm() {
         type="error"
       >
         <template #message>
-          <span
-            >{{ failedItems().length }} 个实例语法校验未通过，已阻断下发：{{ failedItems().map((x) => x.nodeName).join('、') }}</span
-          >
+          <span>{{ failedItems().length }} 个实例语法校验未通过，已阻断下发：{{ failedItems().map((x) => x.nodeName).join('、') }}</span>
         </template>
         <template #description>
           请先在对应模块修正配置错误（缺少分号、括号不匹配、指令值非法等），修正后重新发起预检。
@@ -89,49 +87,44 @@ function onConfirm() {
       <div
         v-for="item in result?.items ?? []"
         :key="item.nodeId"
-        class="rounded-md border border-gray-200 p-3 dark:border-gray-700"
+        class="rounded-md border border-border p-3"
       >
         <div class="flex flex-wrap items-center gap-2">
           <span class="font-medium">{{ item.nodeName }}</span>
-          <Tag class="!m-0" color="geekblue">{{ item.centerName }}</Tag>
-          <Tag class="!m-0" :color="item.passed ? 'green' : 'red'">
-            {{ item.passed ? 'PASS · 语法正常' : 'FAILED · 语法错误' }}
+          <Tag class="!m-0">{{ item.centerName }}</Tag>
+          <Tag class="!m-0" :color="item.passed ? 'success' : 'error'">
+            {{ item.passed ? '通过' : '未通过' }}
           </Tag>
         </div>
-        <div class="mt-1 font-mono text-xs text-gray-400 dark:text-gray-500">
-          $ {{ item.command }}
+        <div class="mt-1 orp-mono text-xs text-muted-foreground">
+          {{ item.command }}
         </div>
-		<div v-if="item.candidateDigest" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-		  候选摘要：<span class="font-mono">{{ item.candidateDigest }}</span>
-		  · 文本差异 <span class="text-emerald-600">+{{ item.addCount ?? 0 }}</span>
-		  / <span class="text-rose-600">-{{ item.delCount ?? 0 }}</span>
-		</div>
-		<div v-if="item.semanticDiff?.length" class="mt-2 max-h-24 overflow-y-auto text-xs text-gray-500 dark:text-gray-400">
-		  <div v-for="(change, index) in item.semanticDiff" :key="index">
-		    {{ change.action }} · {{ change.kind }} #{{ change.id }}
-		    <span v-if="change.fields?.length">（{{ change.fields.join('、') }}）</span>
-		  </div>
-		</div>
+        <div v-if="item.candidateDigest" class="mt-2 text-xs text-muted-foreground">
+          候选摘要：<span class="orp-mono">{{ item.candidateDigest }}</span>
+          · 文本差异 <span class="text-success">+{{ item.addCount ?? 0 }}</span>
+          / <span class="text-destructive">-{{ item.delCount ?? 0 }}</span>
+        </div>
+        <div v-if="item.semanticDiff?.length" class="mt-2 max-h-24 overflow-y-auto text-xs text-muted-foreground">
+          <div v-for="(change, index) in item.semanticDiff" :key="index">
+            {{ change.action }} · {{ change.kind }} {{ change.id }}
+            <span v-if="change.fields?.length">（{{ change.fields.join('、') }}）</span>
+          </div>
+        </div>
         <pre
-          class="mt-2 max-h-32 overflow-y-auto rounded bg-gray-50 p-2 font-mono text-xs whitespace-pre-wrap dark:bg-gray-900"
-          :class="
-            item.passed
-              ? 'text-gray-500 dark:text-gray-400'
-              : 'text-rose-600 dark:text-rose-400'
-          "
-          >{{ item.output }}</pre
-        >
+          class="mt-2 max-h-32 overflow-y-auto rounded-md bg-muted p-3 orp-mono text-xs whitespace-pre-wrap"
+          :class="item.passed ? 'text-muted-foreground' : 'text-destructive'"
+          >{{ item.output }}</pre>
       </div>
 
       <div
         v-if="checking"
-        class="flex items-center justify-center gap-2 py-8 text-sm text-gray-400"
+        class="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground"
       >
         <Spin size="small" />
-        正在目标节点的候选目录执行 nginx -t…
+        执行 nginx -t 语法校验中
       </div>
 
-      <div class="flex justify-end gap-2 border-t border-gray-100 pt-3 dark:border-gray-800">
+      <div class="flex justify-end gap-2 border-t border-border pt-3">
         <Button :disabled="checking" @click="modalApi.close()">取消</Button>
         <Button v-if="result && !result.passed" :loading="checking" @click="recheck">
           重新预检
@@ -139,11 +132,10 @@ function onConfirm() {
         <Button
           :disabled="!result?.passed"
           :loading="loading || checking"
-          danger
           type="primary"
           @click="onConfirm"
         >
-          确认无误，继续下发
+          继续下发
         </Button>
       </div>
     </div>

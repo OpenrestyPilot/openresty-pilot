@@ -1,6 +1,6 @@
 {
   "welcomeBack": "Welcome Back",
-  "pageTitle": "Simplify OpenResty Cluster Management",
+  "pageTitle": "We don't rebuild or replace NGINX. We just move its configuration.",
   "pageDesc": "Manage nodes, configuration, and traffic from one place",
   "loginSuccess": "Login Successful",
   "loginSuccessDesc": "Welcome Back",

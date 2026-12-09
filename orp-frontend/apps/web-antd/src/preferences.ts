@@ -1,14 +1,4 @@
-import {
-  defineOverridesPreferences,
-  definePreferencesExtension,
-} from '@vben/preferences';
-
-interface WebAntdPreferencesExtension {
-  defaultTableSize: number;
-  enableFormFullscreen: boolean;
-  reportTitle: string;
-  tenantMode: 'multi' | 'single';
-}
+import { defineOverridesPreferences } from '@vben/preferences';
 
 /**
  * @description 项目配置文件
@@ -20,7 +10,7 @@ export const overridesPreferences = defineOverridesPreferences({
   app: {
     defaultHomePath: '/centers',
     name: 'ORP',
-    timezone: 'America/New_York',
+    timezone: 'Asia/Shanghai',
     watermark: true,
     watermarkContent: 'ORP',
   },
@@ -35,10 +25,12 @@ export const overridesPreferences = defineOverridesPreferences({
     companyName: 'Daoke',
     companySiteLink: 'https://www.daoke.net',
     date: '2026',
-    icp: '蜀ICP备66666666号',
+    // 覆盖历史缓存里的占位备案号：留空即不渲染
+    icp: '',
   },
   footer: {
-    enable: true,
+    // 页脚只放模板占位信息（示例备案号、版权），不承载真实运维信息，直接关闭
+    enable: false,
   },
   header: {
     mode: 'static',
@@ -54,8 +46,6 @@ export const overridesPreferences = defineOverridesPreferences({
       'timezone',
       'lockScreenBtn',
       'logoutBtn',
-      'languageToggle',
-      'notification',
     ],
     refreshButtonPosition: 'none',
   },
@@ -65,59 +55,11 @@ export const overridesPreferences = defineOverridesPreferences({
     sourceDark: '/orp-logo.svg',
   },
   theme: {
-    builtinType: 'violet',
-    colorPrimary: 'hsl(245 82% 67%)',
+    // ORP 是值班室里的仪器：石墨中性面 + 单一青绿信号色（与大屏同一支 accent）
+    builtinType: 'default',
+    colorPrimary: 'hsl(174 74% 27%)',
     mode: 'auto',
-    radius: '0.25',
+    radius: '0.5',
     semiDarkSidebar: true,
   },
 });
-
-export const preferencesExtension =
-  definePreferencesExtension<WebAntdPreferencesExtension>({
-    tabLabel: 'preferences.antd.tabLabel',
-    title: 'preferences.antd.title',
-    fields: [
-      {
-        component: 'switch',
-        defaultValue: true,
-        key: 'enableFormFullscreen',
-        label: 'preferences.antd.fields.enableFormFullscreen.label',
-        tip: 'preferences.antd.fields.enableFormFullscreen.tip',
-      },
-      {
-        component: 'select',
-        defaultValue: 'single',
-        key: 'tenantMode',
-        label: 'preferences.antd.fields.tenantMode.label',
-        options: [
-          {
-            label: 'preferences.antd.fields.tenantMode.options.single.label',
-            value: 'single',
-          },
-          {
-            label: 'preferences.antd.fields.tenantMode.options.multi.label',
-            value: 'multi',
-          },
-        ],
-      },
-      {
-        component: 'number',
-        componentProps: {
-          max: 200,
-          min: 10,
-          step: 10,
-        },
-        defaultValue: 20,
-        key: 'defaultTableSize',
-        label: 'preferences.antd.fields.defaultTableSize.label',
-      },
-      {
-        component: 'input',
-        defaultValue: '',
-        key: 'reportTitle',
-        label: 'preferences.antd.fields.reportTitle.label',
-        placeholder: 'preferences.antd.fields.reportTitle.placeholder',
-      },
-    ],
-  });

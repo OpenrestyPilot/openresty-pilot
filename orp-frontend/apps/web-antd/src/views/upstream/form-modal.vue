@@ -5,14 +5,16 @@ import { ref, watch } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
+import { PlusOutlined } from '@ant-design/icons-vue';
 import {
   AutoComplete,
   Button,
+  Empty,
   Input,
   InputNumber,
   message,
+  Select,
   Switch,
-  Tag,
   Tooltip,
 } from 'ant-design-vue';
 
@@ -23,11 +25,13 @@ import {
   updateUpstreamGroupApi,
 } from '#/api';
 import { useDirtyGuard } from '#/composables/use-dirty-guard';
+import { useViewMode } from '#/composables/use-view-mode';
+import { confirmRemoval } from '#/utils/ui';
 
 defineOptions({ name: 'UpstreamFormModal' });
 
 const emit = defineEmits<{ success: [] }>();
-
+const { isExpert } = useViewMode();
 const isEdit = ref(false);
 const editId = ref(0);
 
@@ -55,7 +59,13 @@ function addDirective() {
 }
 
 function removeDirective(index: number) {
-  editDirectives.value.splice(index, 1);
+  confirmRemoval({
+    detail: '删除后该指令不再随配置下发',
+    label: `第 ${index + 1} 条 upstream 块指令`,
+    onOk: () => {
+      editDirectives.value.splice(index, 1);
+    },
+  });
 }
 
 function filterDirectiveOption(input: string, option: { label: string }) {
@@ -182,10 +192,24 @@ function addNode() {
 }
 
 function removeNode(index: number) {
-  editNodes.value.splice(index, 1);
+  const node = editNodes.value[index];
+  if (!node) return;
+  confirmRemoval({
+    detail: '移除后该节点不再参与此上游组的转发',
+    label: `节点「${node.host || '未填写地址'}:${node.port ?? '未填写端口'}」`,
+    onOk: () => {
+      editNodes.value.splice(index, 1);
+    },
+  });
 }
 
 /* ---------------- 健康检查（受控） ---------------- */
+
+const HC_TYPE_OPTIONS = [
+  { label: '被动检查（nginx 原生 max_fails）', value: 'none' },
+  { label: '主动 TCP 探测', value: 'tcp' },
+  { label: '主动 HTTP 探测', value: 'http' },
+];
 
 const hcType = ref<'http' | 'none' | 'tcp'>('none');
 const hcIntervalSec = ref(5);
@@ -358,18 +382,21 @@ async function onSubmit(values: Record<string, any>) {
     <div class="mt-4 px-1">
       <div class="mb-2 flex items-center justify-between">
         <span class="text-sm font-medium">后端服务器节点</span>
-        <Button size="small" type="dashed" @click="addNode">+ 添加节点</Button>
+        <Button size="small" type="dashed" @click="addNode">
+          <template #icon><PlusOutlined /></template>
+          添加节点
+        </Button>
       </div>
       <div class="max-h-64 space-y-2 overflow-y-auto pr-1">
         <div
           v-for="(node, index) in editNodes"
           :key="index"
-          class="flex flex-wrap items-center gap-2 rounded border border-gray-200 bg-gray-50 p-2 dark:border-gray-700 dark:bg-gray-800"
+          class="flex flex-wrap items-center gap-2 rounded border border-border bg-muted p-2"
         >
-          <Tag class="shrink-0" color="blue">#{{ index + 1 }}</Tag>
+          <span class="orp-mono shrink-0 text-xs text-muted-foreground">第 {{ index + 1 }} 条</span>
           <Input
             v-model:value="node.host"
-            class="!w-40"
+            class="w-40"
             placeholder="地址，例如 10.60.1.11"
             size="small"
           />
@@ -377,52 +404,52 @@ async function onSubmit(values: Record<string, any>) {
             v-model:value="node.port"
             :max="65535"
             :min="1"
-            class="!w-24"
+            class="w-24"
             placeholder="端口"
             :precision="0"
             size="small"
           />
-          <div class="flex items-center gap-1 text-xs text-gray-500">
+          <div class="flex items-center gap-1 text-xs text-muted-foreground">
             <span>权重</span>
             <InputNumber
               v-model:value="node.weight"
               :max="100"
               :min="1"
-              class="!w-16"
+              class="w-16"
               :precision="0"
               size="small"
             />
           </div>
-          <div class="flex items-center gap-1 text-xs text-gray-500">
+          <div class="flex items-center gap-1 text-xs text-muted-foreground">
             <span>max_fails</span>
             <InputNumber
               v-model:value="node.maxFails"
               :max="100"
               :min="0"
-              class="!w-16"
+              class="w-16"
               :precision="0"
               size="small"
             />
           </div>
-          <div class="flex items-center gap-1 text-xs text-gray-500">
+          <div class="flex items-center gap-1 text-xs text-muted-foreground">
             <span>fail_timeout</span>
             <InputNumber
               v-model:value="node.failTimeoutSec"
               :max="300"
               :min="1"
-              class="!w-16"
+              class="w-16"
               :precision="0"
               size="small"
             />
           </div>
           <Tooltip title="慢启动（秒），备节点常用">
-            <div class="flex items-center gap-1 text-xs text-gray-500">
+            <div class="flex items-center gap-1 text-xs text-muted-foreground">
               <span>慢启动</span>
               <InputNumber
                 v-model:value="node.slowStartSec"
                 :max="600"
                 :min="0"
-                class="!w-16"
+                class="w-16"
                 :precision="0"
                 size="small"
               />
@@ -430,7 +457,7 @@ async function onSubmit(values: Record<string, any>) {
           </Tooltip>
           <Tooltip title="backup：仅当其他节点全部不可用时启用">
             <div class="flex items-center gap-1">
-              <span class="text-xs text-gray-500">备用</span>
+              <span class="text-xs text-muted-foreground">备用</span>
               <Switch
                 v-model:checked="node.backup"
                 checked-children="备"
@@ -443,12 +470,12 @@ async function onSubmit(values: Record<string, any>) {
             删除
           </Button>
         </div>
-        <div
+        <Empty
           v-if="editNodes.length === 0"
-          class="py-4 text-center text-xs text-gray-400"
-        >
-          暂无节点，点击「+ 添加节点」开始配置
-        </div>
+          :image="Empty.PRESENTED_IMAGE_SIMPLE"
+          class="orp-empty"
+          description="暂无后端节点"
+        />
       </div>
     </div>
 
@@ -457,18 +484,15 @@ async function onSubmit(values: Record<string, any>) {
       <span class="text-sm font-medium">健康检查</span>
       <div class="mt-2 grid grid-cols-2 gap-3">
         <div>
-          <div class="mb-1 text-xs text-gray-500">检查方式</div>
-          <select
-            v-model="hcType"
-            class="h-8 w-full rounded border border-gray-300 bg-transparent px-2 text-sm dark:border-gray-600"
-          >
-            <option value="none">被动检查（nginx 原生 max_fails）</option>
-            <option value="tcp">主动 TCP 探测</option>
-            <option value="http">主动 HTTP 探测</option>
-          </select>
+          <div class="mb-1 text-xs text-muted-foreground">检查方式</div>
+          <Select
+            v-model:value="hcType"
+            :options="HC_TYPE_OPTIONS"
+            class="w-full"
+          />
         </div>
         <div>
-          <div class="mb-1 text-xs text-gray-500">探测间隔（秒）</div>
+          <div class="mb-1 text-xs text-muted-foreground">探测间隔（秒）</div>
           <InputNumber
             v-model:value="hcIntervalSec"
             :disabled="hcType === 'none'"
@@ -480,45 +504,48 @@ async function onSubmit(values: Record<string, any>) {
         </div>
         <template v-if="hcType === 'http'">
           <div>
-            <div class="mb-1 text-xs text-gray-500">探测路径</div>
+            <div class="mb-1 text-xs text-muted-foreground">探测路径</div>
             <Input v-model:value="hcPath" placeholder="/healthz" />
           </div>
           <div>
-            <div class="mb-1 text-xs text-gray-500">期望状态码（逗号分隔）</div>
+            <div class="mb-1 text-xs text-muted-foreground">期望状态码（逗号分隔）</div>
             <Input v-model:value="hcExpectedStatus" placeholder="200,204" />
           </div>
         </template>
       </div>
     </div>
 
-    <!-- Upstream 块指令（upstream {} 上下文） -->
-    <div class="mt-4 px-1">
+    <!-- Upstream 块指令（upstream {} 上下文）：只有专家视图开放 -->
+    <div v-if="isExpert" class="mt-4 px-1">
       <div class="mb-2 flex items-center justify-between">
         <Tooltip
           title="upstream {} 块内指令（如 keepalive、keepalive_timeout、hash），仅对当前上游服务器组生效。server 节点已由上方表单托管，此处无需重复配置。"
         >
           <span class="text-sm font-medium">Upstream 块指令</span>
         </Tooltip>
-        <Button size="small" type="dashed" @click="addDirective">+ 添加指令</Button>
+        <Button size="small" type="dashed" @click="addDirective">
+          <template #icon><PlusOutlined /></template>
+          添加指令
+        </Button>
       </div>
       <div class="max-h-60 space-y-2 overflow-y-auto pr-1">
         <div
           v-for="(directive, index) in editDirectives"
           :key="index"
-          class="flex flex-wrap items-center gap-2 rounded border border-gray-200 bg-gray-50 p-2 dark:border-gray-700 dark:bg-gray-800"
+          class="flex flex-wrap items-center gap-2 rounded border border-border bg-muted p-2"
         >
-          <Tag class="shrink-0" color="blue">#{{ index + 1 }}</Tag>
+          <span class="orp-mono shrink-0 text-xs text-muted-foreground">第 {{ index + 1 }} 条</span>
           <AutoComplete
             v-model:value="directive.name"
             :filter-option="filterDirectiveOption"
             :options="UPSTREAM_DIRECTIVE_OPTIONS"
-            class="!w-56"
+            class="w-56"
             placeholder="指令名，例如 keepalive"
             size="small"
           />
           <Input
             v-model:value="directive.value"
-            class="min-w-[140px] flex-1"
+            class="w-56"
             placeholder="指令参数值，例如 32"
             size="small"
           />
@@ -526,12 +553,12 @@ async function onSubmit(values: Record<string, any>) {
             删除
           </Button>
         </div>
-        <div
+        <Empty
           v-if="editDirectives.length === 0"
-          class="py-3 text-center text-xs text-gray-400"
-        >
-          暂无 Upstream 块指令，可点击「+ 添加指令」配置 keepalive、hash 等
-        </div>
+          :image="Empty.PRESENTED_IMAGE_SIMPLE"
+          class="orp-empty"
+          description="暂无 upstream 块指令"
+        />
       </div>
     </div>
   </Modal>

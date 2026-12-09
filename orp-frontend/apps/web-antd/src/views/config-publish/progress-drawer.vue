@@ -5,7 +5,7 @@ import { computed, onUnmounted, ref } from 'vue';
 
 import { useVbenDrawer } from '@vben/common-ui';
 
-import { Alert, Button, Input, message, Popconfirm, Progress, Tag } from 'ant-design-vue';
+import { Alert, Button, Input, message, Progress, Spin, Tag } from 'ant-design-vue';
 
 import {
   abortPublishBatchApi,
@@ -13,6 +13,7 @@ import {
   getPublishBatchApi,
   reconcileContinuePublishBatchApi,
 } from '#/api';
+import { confirmAction } from '#/utils/ui';
 
 defineOptions({ name: 'PublishProgressDrawer' });
 
@@ -52,7 +53,7 @@ const PHASE_MAP: Record<string, { color: string; text: string }> = {
 };
 
 const [Drawer, drawerApi] = useVbenDrawer<{ batchId?: number }>({
-  class: 'w-[640px]',
+  class: 'w-[680px]',
   confirmText: '关闭',
   showCancelButton: false,
   onOpenChange(isOpen) {
@@ -196,24 +197,49 @@ async function onRecoveryContinue() {
   }
 }
 
+/** 提交核对会继续批次，走统一不可撤销确认 */
+function confirmRecoveryContinue() {
+  confirmAction({
+    danger: true,
+    detail: '服务端会逐节点探测并按核对结果标记已生效项，或继续未开始项；已开始但结果不明的任务不会重放',
+    okText: '提交核对',
+    onOk: () => onRecoveryContinue(),
+    title: '确认提交现场观察的版本并继续批次？',
+  });
+}
+
+/** 中止下发不可撤销，走统一确认 */
+function confirmAbort() {
+  confirmAction({
+    danger: true,
+    detail: '未下发实例的待下发变更将保留，可之后重新下发',
+    okText: '中止下发',
+    onOk: () => onAbort(),
+    title: '确认中止本次下发？',
+  });
+}
+
 onUnmounted(stop);
 </script>
 
 <template>
   <Drawer>
-    <template v-if="batch">
+    <div v-if="!batch" class="flex justify-center py-20">
+      <Spin />
+    </div>
+    <template v-else>
       <div class="mb-4">
         <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
-          <span class="flex items-center gap-2">
-            批次 #{{ batch.id }} · 发起人 {{ batch.operator }} ·
+          <span class="flex flex-wrap items-center gap-2">
+            批次 {{ batch.id }} · 发起人 {{ batch.operator }} ·
             {{ createdAtText }}
             <Tag :color="PHASE_MAP[batch.phase]?.color ?? 'default'">
               {{ PHASE_MAP[batch.phase]?.text ?? batch.phase }}
             </Tag>
-            <Tag v-if="isWeighted" color="orange">权重分批 · {{ batch.totalBatches }} 批</Tag>
+            <Tag v-if="isWeighted">权重分批 · {{ batch.totalBatches }} 批</Tag>
             <Tag v-else>全量下发</Tag>
           </span>
-          <span class="text-xs text-gray-400">
+          <span class="text-xs text-muted-foreground">
             共 {{ batch.items.length }} 个实例 · 成功 {{ batch.successCount }} ·
             失败 {{ batch.failCount }}<template v-if="batch.abortedCount"> · 已中止 {{ batch.abortedCount }}</template>
           </span>
@@ -229,7 +255,7 @@ onUnmounted(stop);
                   : 'success'
               : 'active'
           "
-          :stroke-color="{ '0%': '#108ee9', '100%': '#87d068' }"
+          stroke-color="hsl(var(--primary))"
         />
       </div>
 
@@ -243,23 +269,15 @@ onUnmounted(stop);
         <template #description>
           <p class="mb-3">请在每个节点现场查看当前活动 release UUID 并逐项填写。提交后服务端会运行固定版本探针：已确认候选版本的节点记为成功，仍处于冻结基线的未开始任务才会继续；已开始但结果不明的任务不会重放。</p>
           <div class="space-y-3">
-            <div v-for="item in recoveryItems" :key="item.itemId" class="rounded border border-red-200 p-3 dark:border-red-900">
-              <div class="mb-2 flex flex-wrap items-center gap-2"><strong>{{ item.nodeName }}（{{ item.centerName }}）</strong><Tag color="red">{{ STATUS_MAP[item.status]?.text ?? item.status }}</Tag><span class="text-xs text-gray-500">批次项 #{{ item.itemId }}</span></div>
-              <div v-if="item.error" class="mb-2 text-xs text-red-600">恢复原因：{{ item.error }}</div>
-              <Input v-model:value="observedReleaseByItem[item.itemId]" placeholder="现场读取当前活动 release UUID" autocomplete="off" />
+            <div v-for="item in recoveryItems" :key="item.itemId" class="rounded-md border border-destructive/30 p-3">
+              <div class="mb-2 flex flex-wrap items-center gap-2"><span class="font-medium">{{ item.nodeName }}（{{ item.centerName }}）</span><Tag :color="STATUS_MAP[item.status]?.color ?? 'default'">{{ STATUS_MAP[item.status]?.text ?? item.status }}</Tag><span class="text-xs text-muted-foreground">批次项 {{ item.itemId }}</span></div>
+              <div v-if="item.error" class="mb-2 text-xs text-destructive">恢复原因：{{ item.error }}</div>
+              <Input v-model:value="observedReleaseByItem[item.itemId]" class="orp-mono" placeholder="例如：3f1c2a90-4d5e-4b7a-9c11-7d2e5a6b8c01" autocomplete="off" />
             </div>
-            <div v-if="recoveryItems.length === 0" class="text-sm text-red-600">服务端未返回待核对的批次项。请刷新批次状态；不会推断或补造恢复目标。</div>
+            <div v-if="recoveryItems.length === 0" class="text-sm text-destructive">服务端未返回待核对的批次项。请刷新批次状态；不会推断或补造恢复目标。</div>
           </div>
           <div class="mt-3 flex justify-end">
-            <Popconfirm
-              title="确认提交现场观察的版本并继续批次？"
-              description="服务端会逐节点探测并按核对结果标记已生效项或继续未开始项。"
-              ok-text="提交核对"
-              cancel-text="再检查一下"
-              @confirm="onRecoveryContinue"
-            >
-              <Button type="primary" danger :loading="acting" :disabled="!recoveryReady" v-access:code="'orp:publish'">提交核对并继续</Button>
-            </Popconfirm>
+            <Button type="primary" danger :loading="acting" :disabled="!recoveryReady" v-access:code="'orp:publish'" @click="confirmRecoveryContinue">提交核对并继续</Button>
           </div>
         </template>
       </Alert>
@@ -273,16 +291,11 @@ onUnmounted(stop);
       >
         <template #message>
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="font-mono">{{ canaryText }}</span>
+            <span class="orp-mono">{{ canaryText }}</span>
             <span class="flex gap-2">
-              <Popconfirm
-                title="确认中止本次下发？未下发实例将全部取消"
-                @confirm="onAbort"
-              >
-                <Button danger :loading="acting" size="small" type="primary">
-                  中止下发
-                </Button>
-              </Popconfirm>
+              <Button danger :loading="acting" size="small" type="primary" @click="confirmAbort">
+                中止下发
+              </Button>
               <Button :loading="acting" size="small" @click="onAdvance">
                 立即推进
               </Button>
@@ -309,15 +322,15 @@ onUnmounted(stop);
       />
 
       <!-- 分批看板（权重分批模式） -->
-      <div v-if="isWeighted && batch.batchGroups" class="mb-4 rounded-md border border-gray-200 p-3 dark:border-gray-700">
+      <div v-if="isWeighted && batch.batchGroups" class="mb-4 rounded-md border border-border p-3">
         <div class="mb-2 text-sm font-medium">分批看板</div>
-        <div class="space-y-1.5">
+        <div class="space-y-2">
           <div
             v-for="g in batch.batchGroups"
             :key="g.index"
-            class="flex flex-wrap items-center gap-2 rounded bg-gray-50 px-2.5 py-1.5 dark:bg-gray-800/60"
+            class="flex flex-wrap items-center gap-2 rounded-md bg-muted px-3 py-2"
           >
-            <Tag class="!m-0" :color="g.index === 0 ? 'orange' : 'geekblue'">
+            <Tag class="!m-0">
               {{ g.index === 0 ? '金丝雀批' : `第 ${g.index + 1} 批` }}
             </Tag>
             <Tag class="!m-0" :color="GROUP_STATUS_MAP[g.status]?.color ?? 'default'">
@@ -326,31 +339,31 @@ onUnmounted(stop);
             <span
               v-for="id in g.nodeIds"
               :key="id"
-              class="rounded border border-gray-200 bg-white px-1.5 py-0.5 font-mono text-xs dark:border-gray-600 dark:bg-gray-900"
+              class="rounded border border-border bg-card px-2 py-0.5 orp-mono text-xs"
             >
               {{ nodeNameOf(id) }}
             </span>
-            <span class="ml-auto text-xs text-gray-400">Σ权重 {{ g.weightSum }}</span>
+            <span class="ml-auto text-xs text-muted-foreground">权重合计 {{ g.weightSum }}</span>
           </div>
         </div>
       </div>
 
-      <div class="flex flex-col divide-y divide-gray-100 dark:divide-gray-700">
+      <div class="flex flex-col divide-y divide-border">
         <div
           v-for="it in batch.items"
           :key="it.nodeId"
-          class="flex items-start gap-3 py-2.5"
+          class="flex items-start gap-3 py-3"
         >
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
               <span class="font-medium">{{ it.nodeName }}</span>
-              <Tag v-if="isWeighted" class="!m-0" color="orange">W{{ it.weight }}</Tag>
-              <span class="text-xs text-gray-400">{{ it.centerName }}</span>
+              <Tag v-if="isWeighted" class="!m-0">权重 {{ it.weight }}</Tag>
+              <span class="text-xs text-muted-foreground">{{ it.centerName }}</span>
             </div>
             <!-- 失败原因（离线不可达 / 实例被删等，帮助运维快速定位） -->
             <div
               v-if="it.error"
-              class="mt-1 text-xs leading-5 text-rose-600 dark:text-rose-400"
+              class="mt-1 text-xs leading-5 text-destructive"
             >
               失败原因：{{ it.error }}
             </div>

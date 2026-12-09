@@ -1,22 +1,33 @@
 <script lang="ts" setup>
-import type { StreamService } from '#/api';
 import type { VbenFormProps } from '#/adapter/form';
 import type { VxeGridProps } from '#/adapter/vxe-table';
+import type { StreamService } from '#/api';
+
+import { useRouter } from 'vue-router';
 
 import { Page, useVbenModal } from '@vben/common-ui';
 
-import { Button, Modal as AntModal, Tag, Tooltip } from 'ant-design-vue';
-import { useRouter } from 'vue-router';
+import { Button, Tag, Tooltip } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
-import { deleteStreamServiceApi, listCentersApi, listStreamServicesApi } from '#/api';
+import {
+  deleteStreamServiceApi,
+  listCentersApi,
+  listStreamServicesApi,
+} from '#/api';
+import { useViewMode } from '#/composables/use-view-mode';
+import { confirmRemoval } from '#/utils/ui';
 
 import StreamDirectivesModal from './directives-modal.vue';
 import StreamFormModal from './form-modal.vue';
 
 defineOptions({ name: 'StreamTrafficManagement' });
 
+const { isExpert } = useViewMode();
 const router = useRouter();
+
+/** 协议名只作文本区分，不上色 */
+const PROTOCOL_TEXT: Record<string, string> = { tcp: 'TCP', udp: 'UDP' };
 
 const formOptions: VbenFormProps = {
   collapsed: false,
@@ -80,7 +91,7 @@ const gridOptions: VxeGridProps<StreamService> = {
       title: '架构层级',
       titleHelp: {
         content:
-          '架构层级体系：蓝真相源＝控制面权威元数据（唯一事实来源）；真动态＝Lua 运行时热生效；半动态＝Reload 平滑重载；静态层＝需重启节点生效。',
+          '架构层级体系：蓝真相源＝控制面权威元数据；真动态＝Lua 运行时热生效；半动态＝Reload 平滑重载；静态层＝需重启节点生效。',
       },
       width: 140,
     },
@@ -101,7 +112,9 @@ const gridOptions: VxeGridProps<StreamService> = {
       width: 200,
     },
   ],
+  emptyText: '暂无 Stream 服务',
   height: 'auto',
+  minHeight: 480,
   pagerConfig: {},
   proxyConfig: {
     ajax: {
@@ -110,7 +123,7 @@ const gridOptions: VxeGridProps<StreamService> = {
           centerId:
             formValues?.centerId && formValues.centerId !== 'all'
               ? Number(formValues.centerId)
-            : undefined,
+              : undefined,
           page: page.currentPage,
           pageSize: page.pageSize,
           protocol: formValues?.protocol,
@@ -147,19 +160,13 @@ function onDirectives() {
 }
 
 function onDelete(row: StreamService) {
-  AntModal.confirm({
-    content: '删除后该四层代理服务立即停止转发。',
-    okButtonProps: { danger: true },
-    okText: '确认删除',
+  confirmRemoval({
+    detail: '删除后该四层代理服务立即停止转发',
+    label: `Stream 服务「${row.listenAddress}:${row.listenPort}」`,
     onOk: async () => {
-      try {
-        await deleteStreamServiceApi(row.id);
-        gridApi.query();
-      } catch {
-        // 错误提示由请求拦截器统一处理
-      }
+      await deleteStreamServiceApi(row.id);
+      gridApi.query();
     },
-    title: `确认删除 ${row.protocol.toUpperCase()}/${row.listenPort} 服务？`,
   });
 }
 </script>
@@ -167,36 +174,44 @@ function onDelete(row: StreamService) {
 <template>
   <Page
     auto-content-height
-    description="按中心管理 TCP/UDP 四层代理服务与后端转发地址。"
-    title="Stream 流量管理"
+    description="Stream 站点 = 监听地址 + 端口 + 协议 + 后端转发；与 HTTP 站点同层，区别只在四层转发。"
+    title="Stream 站点"
   >
     <Grid table-title="Stream 服务列表">
       <template #toolbar-tools>
-        <Button v-access:code="'orp:config:write'" class="mr-2" @click="onDirectives">Stream 块配置</Button>
-        <Button v-access:code="'orp:config:write'" type="primary" @click="onCreate">新建服务</Button>
+        <div class="flex items-center gap-2">
+          <Button
+            v-if="isExpert"
+            v-access:code="'orp:config:write'"
+            @click="onDirectives"
+          >
+            Stream 块配置
+          </Button>
+          <Button v-access:code="'orp:config:write'" type="primary" @click="onCreate">
+            新建服务
+          </Button>
+        </div>
       </template>
       <template #protocol="{ row }">
-        <Tag :color="row.protocol === 'tcp' ? 'blue' : 'purple'">
-          {{ row.protocol.toUpperCase() }}
-        </Tag>
+        <Tag>{{ PROTOCOL_TEXT[row.protocol] ?? row.protocol }}</Tag>
       </template>
       <template #listen="{ row }">
-        {{ row.listenAddress }}:{{ row.listenPort }}
+        <span class="orp-mono">{{ row.listenAddress }}:{{ row.listenPort }}</span>
       </template>
       <template #layer>
         <Tooltip
-          title="半动态 (Reload)：配置变更经 nginx -s reload 平滑重载生效，不中断现有连接。"
+          title="半动态：配置变更经 nginx -s reload 平滑重载生效，不中断现有连接。"
         >
-          <span
-            class="inline-flex cursor-help items-center gap-1 text-xs text-amber-600 bg-amber-50 px-2 py-0.5 rounded border border-amber-200"
-          >
-            <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+          <span class="cursor-help text-xs text-muted-foreground">
             半动态 (Reload)
           </span>
         </Tooltip>
       </template>
       <template #backends="{ row }">
-        <Tooltip :title="row.backends.join('\n')">
+        <Tooltip>
+          <template #title>
+            <div v-for="line in row.backends" :key="line">{{ line }}</div>
+          </template>
           <span class="cursor-help text-sm">{{ row.backends.join('、') }}</span>
         </Tooltip>
       </template>

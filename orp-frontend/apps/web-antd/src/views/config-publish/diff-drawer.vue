@@ -1,14 +1,19 @@
 <script lang="ts" setup>
-import type { PublishDiffResult } from '#/api';
-import type { PublishDiffLine } from '#/api';
+import type {
+  PublishDiffLine,
+  PublishDiffResult,
+  PublishDiffSegment,
+} from '#/api';
 
 import { computed, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 
 import { useVbenDrawer, useVbenModal } from '@vben/common-ui';
 
 import {
   Alert,
   Button,
+  Checkbox,
   message,
   Spin,
   Switch,
@@ -23,8 +28,12 @@ defineOptions({ name: 'ConfigDiffDrawer' });
 
 const emit = defineEmits<{ published: [batchId: number] }>();
 
+const router = useRouter();
 const loading = ref(false);
 const publishing = ref(false);
+/** 比对噪音过滤：默认关闭，保持和历史一致的原始比对结果 */
+const ignoreWhitespace = ref(false);
+const ignoreComments = ref(false);
 const result = ref<null | PublishDiffResult>(null);
 const nodeId = ref<null | number>(null);
 
@@ -44,11 +53,12 @@ const ACTION_TEXT: Record<string, string> = {
   rollback: '回滚',
   update: '修改',
 };
+/** 动作只承担语义：新增成功、删除失败、回滚警示、修改中性 */
 const ACTION_COLOR: Record<string, string> = {
-  create: 'green',
-  delete: 'red',
-  rollback: 'orange',
-  update: 'blue',
+  create: 'success',
+  delete: 'error',
+  rollback: 'warning',
+  update: 'default',
 };
 const RESOURCE_ACTION_TEXT: Record<string, string> = {
   create: '新增',
@@ -56,9 +66,9 @@ const RESOURCE_ACTION_TEXT: Record<string, string> = {
   update: '修改',
 };
 const RESOURCE_ACTION_COLOR: Record<string, string> = {
-  create: 'green',
-  delete: 'red',
-  update: 'blue',
+  create: 'success',
+  delete: 'error',
+  update: 'default',
 };
 const RESOURCE_TEXT: Record<string, string> = {
   certificates: 'TLS 证书',
@@ -73,6 +83,23 @@ const RESOURCE_TEXT: Record<string, string> = {
   'upstream-groups': '上游服务器组',
 };
 
+async function loadDiff() {
+  if (nodeId.value == null) return;
+  const ignore: string[] = [];
+  if (ignoreWhitespace.value) ignore.push('whitespace');
+  if (ignoreComments.value) ignore.push('comments');
+  loading.value = true;
+  try {
+    const data = await getPublishDiffApi(nodeId.value, ignore);
+    result.value = data;
+    drawerApi.setState({
+      title: `配置比对 · ${data.node.name}（${data.centerName}）`,
+    });
+  } finally {
+    loading.value = false;
+  }
+}
+
 const [Drawer, drawerApi] = useVbenDrawer<{ nodeId?: number }>({
   class: 'w-[880px]',
   async onOpenChange(isOpen) {
@@ -80,18 +107,7 @@ const [Drawer, drawerApi] = useVbenDrawer<{ nodeId?: number }>({
       nodeId.value = drawerApi.getData()?.nodeId ?? null;
       result.value = null;
       expanded.value = new Set();
-      loading.value = true;
-      try {
-        if (nodeId.value != null) {
-          const data = await getPublishDiffApi(nodeId.value);
-          result.value = data;
-          drawerApi.setState({
-            title: `配置比对 · ${data.node.name}（${data.centerName}）`,
-          });
-        }
-      } finally {
-        loading.value = false;
-      }
+      await loadDiff();
     }
   },
   title: '配置比对',
@@ -129,23 +145,22 @@ async function onPrecheckConfirmed(ids: number[]) {
   }
 }
 
-function lineClass(t: -1 | 0 | 1) {
-  if (t === 1) {
-    return 'bg-emerald-500/10';
-  }
-  return t === -1 ? 'bg-rose-500/10' : '';
+function lineClass(line: PublishDiffLine) {
+  if (line.moved) return 'bg-muted';
+  if (line.t === 1) return 'bg-success/10';
+  return line.t === -1 ? 'bg-destructive/10' : '';
 }
 function signClass(t: -1 | 0 | 1) {
   if (t === 1) {
-    return 'text-emerald-600';
+    return 'text-success';
   }
-  return t === -1 ? 'text-rose-600' : 'text-gray-300';
+  return t === -1 ? 'text-destructive' : 'text-muted-foreground/60';
 }
 function textClass(t: -1 | 0 | 1) {
   if (t === 1) {
-    return 'text-emerald-700 dark:text-emerald-400';
+    return 'text-success';
   }
-  return t === -1 ? 'text-rose-700 dark:text-rose-400' : '';
+  return t === -1 ? 'text-destructive' : '';
 }
 
 // ===== 未变更行折叠（保留上下文，可逐段展开） =====
@@ -187,7 +202,7 @@ const viewLines = computed<ViewRow[]>(() => {
     run = [];
   };
   lines.forEach((line, ix) => {
-    if (line.t === 0) {
+    if (line.t === 0 && !line.moved) {
       run.push(ix);
     } else {
       flush();
@@ -211,6 +226,42 @@ function toggleFold(ix: number) {
 watch(foldOn, () => {
   expanded.value = new Set();
 });
+
+// ===== 每行来自哪个站点（点进去能看那个站点） =====
+const segments = computed<PublishDiffSegment[]>(() => result.value?.segments ?? []);
+
+function findSegment(lineNo: number): null | PublishDiffSegment {
+  if (lineNo < 1) return null;
+  return (
+    segments.value.find((seg) => lineNo >= seg.start && lineNo <= seg.end) ??
+    null
+  );
+}
+
+/** 与 diff 行一一对应：新配置里的行号 → 归属站点；删除行不给来源 */
+const lineSources = computed<Array<null | PublishDiffSegment>>(() => {
+  const list: Array<null | PublishDiffSegment> = [];
+  let expectedLine = 0;
+  for (const line of result.value?.diff ?? []) {
+    if (line.t === -1) {
+      list.push(null);
+      continue;
+    }
+    expectedLine += 1;
+    list.push(findSegment(expectedLine));
+  }
+  return list;
+});
+
+function openSource(seg: PublishDiffSegment) {
+  if (seg.kind === 'http-listeners' && seg.id > 0) {
+    void router.push(`/site/${seg.id}`);
+    return;
+  }
+  if (seg.kind === 'stream-services') {
+    void router.push('/stream');
+  }
+}
 
 // ===== 字符级差异渲染（行内微小变动加深高亮） =====
 interface SegSpan {
@@ -239,8 +290,8 @@ function segSpans(line: PublishDiffLine): SegSpan[] {
 }
 function charClass(t: -1 | 0 | 1) {
   return t === 1
-    ? 'bg-emerald-500/40 font-semibold'
-    : 'bg-rose-500/40 font-semibold';
+    ? 'bg-success/40 font-medium'
+    : 'bg-destructive/40 font-medium';
 }
 </script>
 
@@ -261,22 +312,22 @@ function charClass(t: -1 | 0 | 1) {
       <div class="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
         <span>
           实例：<b>{{ result.node.name }}</b>
-          <span class="ml-1 text-xs text-gray-400">{{ result.node.host }}</span>
+          <span class="ml-1 orp-mono text-xs text-muted-foreground">{{ result.node.host }}</span>
         </span>
         <span>中心：{{ result.centerName }}</span>
         <span>配置版本：v{{ result.version }}</span>
         <span>最近下发：{{ result.lastPublishedAt ?? '从未下发' }}</span>
-        <span class="flex items-center gap-2">
-          <Tag :color="result.addCount ? 'green' : 'default'">
+        <span class="flex flex-wrap items-center gap-2">
+          <Tag class="!m-0" :color="result.addCount ? 'success' : 'default'">
             期望新增 {{ result.addCount }} 行
           </Tag>
-          <Tag :color="result.delCount ? 'red' : 'default'">
+          <Tag class="!m-0" :color="result.delCount ? 'error' : 'default'">
             期望删除 {{ result.delCount }} 行
           </Tag>
-          <Tag color="purple">
+          <Tag class="!m-0">
             文本差异共 {{ result.addCount + result.delCount }} 行
           </Tag>
-          <Tag v-if="result.resourceDiffAvailable" color="cyan">
+          <Tag v-if="result.resourceDiffAvailable" class="!m-0">
             资源净差异 {{ result.resourceDiff.length }} 项
           </Tag>
         </span>
@@ -291,82 +342,93 @@ function charClass(t: -1 | 0 | 1) {
       />
 
       <div v-if="result.resourceDiffAvailable" class="mb-4">
-        <div class="mb-2 font-medium">
+        <div class="mb-2 text-sm font-medium">
           发布后资源净差异（{{ result.resourceDiff.length }}）
         </div>
         <div
           v-if="result.resourceDiff.length"
-          class="flex flex-col gap-1.5"
+          class="flex flex-col gap-2"
         >
           <div
             v-for="(change, ix) in result.resourceDiff"
             :key="`${change.kind}-${change.id}-${ix}`"
-            class="flex flex-wrap items-center gap-2 rounded border border-gray-100 bg-gray-50 px-3 py-1.5 text-xs dark:border-gray-700 dark:bg-gray-900"
+            class="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted px-3 py-2 text-xs"
           >
             <Tag class="!m-0" :color="RESOURCE_ACTION_COLOR[change.action]">
               {{ RESOURCE_ACTION_TEXT[change.action] ?? change.action }}
             </Tag>
-            <Tag class="!m-0" color="geekblue">
+            <Tag class="!m-0">
               {{ RESOURCE_TEXT[change.kind] ?? change.kind }}
             </Tag>
-            <span class="font-mono">#{{ change.id }}</span>
-            <span v-if="change.fields?.length" class="text-gray-500">
+            <span class="orp-mono">编号 {{ change.id }}</span>
+            <span v-if="change.fields?.length" class="text-muted-foreground">
               变更字段：{{ change.fields.join('、') }}
             </span>
           </div>
         </div>
-        <div v-else class="text-xs text-gray-500">
+        <div v-else class="text-xs text-muted-foreground">
           当前资源配置与最近一次成功下发时一致。
         </div>
       </div>
 
       <div v-if="events.length" class="mb-4">
-        <div class="mb-2 font-medium">变更操作记录（{{ events.length }} 条）</div>
-        <div class="mb-2 text-xs text-gray-500">
+        <div class="mb-2 text-sm font-medium">变更操作记录（{{ events.length }} 条）</div>
+        <div class="mb-2 text-xs text-muted-foreground">
           这是成功下发后的审计操作条数；资源净差异统计最终资源变化，文本差异统计 NGINX 配置行数，三者单位不同，不要求一一对应。
         </div>
-        <div class="flex flex-col gap-1.5">
+        <div class="flex flex-col gap-2">
           <div
             v-for="(ev, ix) in events"
             :key="ix"
-            class="flex flex-wrap items-center gap-2 rounded border border-gray-100 bg-gray-50 px-3 py-1.5 text-xs dark:border-gray-700 dark:bg-gray-900"
+            class="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted px-3 py-2 text-xs"
           >
-            <span class="text-gray-400">{{ ev.ts }}</span>
+            <span class="orp-mono text-muted-foreground">{{ ev.ts }}</span>
             <Tag class="!m-0" :color="ACTION_COLOR[ev.action]">
               {{ ACTION_TEXT[ev.action] ?? ev.action }}
             </Tag>
-            <Tag class="!m-0" color="geekblue">
+            <Tag class="!m-0">
               {{ MODULE_TEXT[ev.module] ?? ev.module }}
             </Tag>
-            <span class="font-mono">{{ ev.target }}</span>
+            <span class="orp-mono">{{ ev.target }}</span>
           </div>
         </div>
       </div>
 
-      <div class="mb-2 flex items-center justify-between">
-        <div class="font-medium">配置差异 · 期望配置 vs 当前运行配置</div>
-        <label class="flex cursor-pointer items-center gap-2 text-xs text-gray-500">
-          <Switch v-model:checked="foldOn" size="small" />
-          折叠未变更行
-        </label>
+      <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div class="text-sm font-medium">配置差异 · 期望配置 vs 当前运行配置</div>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          <Checkbox v-model:checked="ignoreWhitespace" @change="loadDiff">
+            忽略缩进/空格差异
+          </Checkbox>
+          <Checkbox v-model:checked="ignoreComments" @change="loadDiff">
+            忽略注释行
+          </Checkbox>
+          <label class="flex cursor-pointer items-center gap-2">
+            <Switch v-model:checked="foldOn" size="small" />
+            折叠未变更行
+          </label>
+        </div>
+      </div>
+      <div class="mb-2 text-xs text-muted-foreground">
+        只调整了顺序的行会标成「位置调整」，不算新增或删除；点右侧站点名可以跳到对应站点。
       </div>
       <div
-        class="overflow-auto rounded-md border border-gray-200 bg-gray-50 font-mono text-xs leading-5 dark:border-gray-700 dark:bg-gray-900"
+        class="orp-mono overflow-auto rounded-md border border-border bg-muted text-xs leading-5"
         style="max-height: 44vh"
       >
         <template v-for="row in viewLines" :key="row.ix">
           <div
             v-if="row.kind === 'fold'"
-            class="flex cursor-pointer select-none items-center bg-gray-200/60 py-0.5 text-xs text-gray-500 hover:bg-gray-300/60 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700"
+            class="flex cursor-pointer select-none items-center border-y border-border bg-muted py-1 text-xs text-muted-foreground hover:bg-accent"
             @click="toggleFold(row.fold!.ix)"
           >
             <span class="pl-16">
-              ⋯ 已折叠 {{ row.fold!.count }} 行未变更内容（点击展开）
+              已折叠 {{ row.fold!.count }} 行未变更内容（点击展开）
             </span>
           </div>
-          <div v-else class="flex" :class="lineClass(row.line!.t)">
+          <div v-else class="flex" :class="lineClass(row.line!)">
             <span
-              class="w-12 shrink-0 px-2 text-right text-gray-400 select-none"
+              class="w-12 shrink-0 px-2 text-right text-muted-foreground/60 select-none"
             >
               {{ row.ix + 1 }}
             </span>
@@ -383,18 +445,29 @@ function charClass(t: -1 | 0 | 1) {
                 :class="seg.hot ? charClass(row.line!.t) : ''"
               >{{ seg.text }}</span>
             </span>
+            <Tag v-if="row.line!.moved" class="!my-0 !ml-auto !mr-2 shrink-0">
+              位置调整
+            </Tag>
+            <button
+              v-else-if="lineSources[row.ix]"
+              class="ml-auto mr-2 shrink-0 truncate rounded px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+              :title="`查看 ${lineSources[row.ix]!.name}`"
+              @click="openSource(lineSources[row.ix]!)"
+            >
+              {{ lineSources[row.ix]!.name }}
+            </button>
           </div>
         </template>
       </div>
     </template>
 
     <template #footer>
-      <div class="flex w-full items-center justify-between">
-        <span class="text-xs text-gray-400">
+      <div class="flex w-full items-center justify-between gap-3">
+        <span class="text-xs text-muted-foreground">
           「保存并下发」将以期望配置覆盖实例运行配置
         </span>
         <div class="flex gap-2">
-          <Button @click="drawerApi.close()">取消</Button>
+          <Button @click="drawerApi.close()">关闭</Button>
           <Button
             :disabled="!result"
             :loading="publishing"

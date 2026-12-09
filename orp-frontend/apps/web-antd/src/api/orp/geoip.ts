@@ -2,7 +2,7 @@ import type { GeoIPDatabaseStatus } from './types';
 
 import { useAccessStore } from '@vben/stores';
 
-import { redirectToLoginOnUnauthorized, requestClient } from '#/api/request';
+import { requestClient } from '#/api/request';
 
 export function getGeoIPDatabaseStatusApi(): Promise<GeoIPDatabaseStatus> {
   return requestClient.get('/orp/geoip-database');
@@ -20,8 +20,7 @@ export async function importGeoIPDatabaseApi(file: File): Promise<GeoIPDatabaseS
     method: 'POST',
   });
   if (response.status === 401) {
-    await redirectToLoginOnUnauthorized();
-    throw new Error('登录状态已失效，正在跳转登录页');
+        throw new Error('登录状态已失效，请重新登录');
   }
   const result = (await response.json()) as {
     code?: number;

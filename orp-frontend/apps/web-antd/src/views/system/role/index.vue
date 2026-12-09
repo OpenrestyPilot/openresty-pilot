@@ -5,10 +5,11 @@ import type { VxeGridProps } from '#/adapter/vxe-table';
 
 import { Page, useVbenDrawer, useVbenModal } from '@vben/common-ui';
 
-import { Button, message, Popconfirm, Tag, Tooltip } from 'ant-design-vue';
+import { Button, message, Tag, Tooltip } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { deleteRbacRoleApi, listRbacRolesApi } from '#/api';
+import { confirmRemoval } from '#/utils/ui';
 
 import RoleFormModal from './role-form-modal.vue';
 import RolePermDrawer from './role-perm-drawer.vue';
@@ -109,10 +110,20 @@ function onAssign(record: RbacRoleItem) {
   rolePermApi.setData({ record }).open();
 }
 
-async function onDelete(record: RbacRoleItem) {
-  await deleteRbacRoleApi(record.id);
-  message.success(`角色 ${record.name} 已删除`);
-  gridApi.query();
+function onDelete(record: RbacRoleItem) {
+  confirmRemoval({
+    detail: '删除后该角色的权限分配一并失效，且不可恢复',
+    label: `角色「${record.name}」`,
+    onOk: async () => {
+      try {
+        await deleteRbacRoleApi(record.id);
+        message.success(`角色 ${record.name} 已删除`);
+        gridApi.query();
+      } catch {
+        // 错误提示由请求拦截器统一处理
+      }
+    },
+  });
 }
 
 function onFormSuccess() {
@@ -127,41 +138,47 @@ function onFormSuccess() {
   >
     <BasicGrid table-title="角色列表">
       <template #toolbar-actions>
-        <Button v-access:code="'*'" type="primary" @click="onAdd">新增角色</Button>
+        <Button v-access:code="'orp:system:manage'" type="primary" @click="onAdd">新增角色</Button>
       </template>
       <template #builtin="{ row }">
-        <Tag v-if="row.builtin" class="!m-0" color="purple">内置</Tag>
-        <span v-else class="text-gray-400">—</span>
+        <Tag v-if="row.builtin" class="!m-0">内置</Tag>
+        <span v-else class="text-muted-foreground">—</span>
       </template>
       <template #status="{ row }">
-        <span :class="row.status === 'enabled' ? 'inline-flex items-center gap-1.5 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700' : 'inline-flex items-center gap-1.5 rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs text-rose-700'">
-          <span :class="row.status === 'enabled' ? 'h-1.5 w-1.5 rounded-full bg-emerald-500' : 'h-1.5 w-1.5 rounded-full bg-rose-500'" />
+        <Tag :color="row.status === 'enabled' ? 'success' : 'error'">
           {{ row.status === 'enabled' ? '启用' : '停用' }}
-        </span>
+        </Tag>
       </template>
       <template #userCount="{ row }">
-        <Tag class="!m-0" :color="row.userCount ? 'blue' : 'default'">{{ row.userCount ?? 0 }} 人</Tag>
+        <Tag class="!m-0">{{ row.userCount ?? 0 }} 人</Tag>
       </template>
       <template #perms="{ row }">
-        <Tag class="!m-0" color="cyan">{{ row.permissionKeys.length }} 项</Tag>
+        <Tag class="!m-0">{{ row.permissionKeys.length }} 项</Tag>
       </template>
       <template #centerScope="{ row }">
-        <Tag v-if="row.centerIds.includes('*')" class="!m-0" color="purple">全部中心</Tag>
-        <Tag v-else-if="row.centerIds.length" class="!m-0" color="blue">{{ row.centerIds.length }} 个中心</Tag>
-        <span v-else class="text-gray-400">全局配置</span>
+        <Tag v-if="row.centerIds.includes('*')" class="!m-0">全部中心</Tag>
+        <Tag v-else-if="row.centerIds.length" class="!m-0">{{ row.centerIds.length }} 个中心</Tag>
+        <span v-else class="text-muted-foreground">全局配置</span>
       </template>
       <template #action="{ row }">
         <Tooltip v-if="row.builtin" title="内置角色职责固定，请创建自定义角色后分配权限">
           <Button disabled size="small" type="link">分配权限</Button>
         </Tooltip>
-        <Button v-else v-access:code="'*'" size="small" type="link" @click="onAssign(row)">分配权限</Button>
+        <Button v-else v-access:code="'orp:system:manage'" size="small" type="link" @click="onAssign(row)">分配权限</Button>
         <Tooltip v-if="row.builtin" title="内置角色信息固定">
           <Button disabled size="small" type="link">编辑</Button>
         </Tooltip>
-        <Button v-else v-access:code="'*'" size="small" type="link" @click="onEdit(row)">编辑</Button>
-        <Popconfirm v-if="!row.builtin" v-access:code="'*'" :title="`确认删除角色 ${row.name}？`" @confirm="onDelete(row)">
-          <Button v-access:code="'*'" danger size="small" type="link">删除</Button>
-        </Popconfirm>
+        <Button v-else v-access:code="'orp:system:manage'" size="small" type="link" @click="onEdit(row)">编辑</Button>
+        <Button
+          v-if="!row.builtin"
+          v-access:code="'orp:system:manage'"
+          danger
+          size="small"
+          type="link"
+          @click="onDelete(row)"
+        >
+          删除
+        </Button>
         <Tooltip v-else title="内置角色不可删除">
           <Button disabled size="small" type="link">删除</Button>
         </Tooltip>

@@ -20,6 +20,23 @@ export interface RbacUserItem {
   username: string;
 }
 
+export interface OnlineUserSession {
+  sessionId: string;
+  username: string;
+  realName: string;
+  ip: string;
+  createdAt: string;
+  lastSeenAt: string;
+}
+
+export function listOnlineUsersApi(): Promise<PageResult<OnlineUserSession>> {
+  return requestClient.get('/orp/rbac/online-users');
+}
+
+export function kickOnlineUserApi(sessionId: string): Promise<null> {
+  return requestClient.delete(`/orp/rbac/online-users/${sessionId}`);
+}
+
 /** 用户创建/编辑载荷 */
 export interface RbacUserPayload {
   email?: string;
