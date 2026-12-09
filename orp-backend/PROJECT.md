@@ -24,6 +24,18 @@ Runtime options (HTTP/Agent listeners, Redis, Kafka, CAPTCHA and GeoIP paths) ar
 
 Startup applies schema migrations only. It does not import business records from the previous project; the retained legacy importer is not called by the default startup path.
 
+## 接入 OpenResty（向导与自检）
+
+控制面不依赖同机 OpenResty，可以单独启动；OpenResty 由节点 Agent 主动心跳接入。首次启动（库中尚无节点）会自动打印接入向导，也可以随时手动运行：
+
+```bash
+go run ./cmd/control-plane onboard --guide-only                     # 只看步骤
+go run ./cmd/control-plane onboard --node-host 10.0.0.21            # 步骤 + 连通性自检
+go run ./cmd/control-plane onboard --node-host 10.0.0.21 --probe-port 18080
+```
+
+自检逐项输出通过/未通过与受阻环节：数据库连接与最新迁移、控制面 `/healthz`、Agent HTTPS listener 的 TLS 握手；指定 `--node-host` 后还会检查目标主机 OpenResty 探针端口是否可达。向导与自检都不阻断控制面运行。
+
 ## Checks
 
 - `go test ./...`

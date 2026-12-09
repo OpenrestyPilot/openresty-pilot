@@ -16,6 +16,11 @@ import (
 	"time"
 )
 
+// accessEventBlocked 判定一次访问是否属于被拦截：IP/时段 403、限流 429、维护 503。
+func accessEventBlocked(status int) bool {
+	return status == 403 || status == 429 || status == 503
+}
+
 type dashboardInput struct {
 	events     []accessEvent
 	since, now time.Time
@@ -71,7 +76,7 @@ func (s *Server) dashboardInput(w http.ResponseWriter, r *http.Request) (dashboa
 			orpFailure(w, 400, "中心 ID 无效")
 			return input, false
 		}
-		roles, err := s.accountRoles(r, usernameFromToken(r.Header.Get("Authorization")))
+		roles, err := s.accountRoles(r, s.authenticatedUsername(r))
 		if err != nil {
 			orpFailure(w, http.StatusUnauthorized, "用户不存在或已禁用")
 			return input, false
@@ -82,7 +87,7 @@ func (s *Server) dashboardInput(w http.ResponseWriter, r *http.Request) (dashboa
 		}
 		input.centerIDs = []int64{id}
 	} else {
-		roles, err := s.accountRoles(r, usernameFromToken(r.Header.Get("Authorization")))
+		roles, err := s.accountRoles(r, s.authenticatedUsername(r))
 		if err != nil {
 			orpFailure(w, 500, "读取权限失败")
 			return input, false
@@ -487,6 +492,7 @@ func (s *Server) orpDashboardTopRankings(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	type count struct {
+		blocked int
 		total   int
 		latency float64
 	}
@@ -497,12 +503,16 @@ func (s *Server) orpDashboardTopRankings(w http.ResponseWriter, r *http.Request)
 		if domain == "" {
 			continue
 		}
+		blocked := accessEventBlocked(event.Status)
 		item := domains[domain]
 		if item == nil {
 			item = &count{}
 			domains[domain] = item
 		}
 		item.total++
+		if blocked {
+			item.blocked++
+		}
 		item.latency += event.RT * 1000
 		key := domain + "\x00" + event.URI
 		route := routes[key]
@@ -511,16 +521,19 @@ func (s *Server) orpDashboardTopRankings(w http.ResponseWriter, r *http.Request)
 			routes[key] = route
 		}
 		route.total++
+		if blocked {
+			route.blocked++
+		}
 		route.latency += event.RT * 1000
 	}
 	domainRows := []map[string]any{}
 	for name, item := range domains {
-		domainRows = append(domainRows, map[string]any{"domain": name, "requests": item.total, "percent": percent(item.total, len(input.events)), "avgLatencyMs": item.latency / float64(item.total)})
+		domainRows = append(domainRows, map[string]any{"domain": name, "requests": item.total, "blocked": item.blocked, "percent": percent(item.total, len(input.events)), "avgLatencyMs": item.latency / float64(item.total)})
 	}
 	routeRows := []map[string]any{}
 	for key, item := range routes {
 		parts := strings.SplitN(key, "\x00", 2)
-		routeRows = append(routeRows, map[string]any{"domain": parts[0], "path": parts[1], "requests": item.total, "percent": percent(item.total, len(input.events)), "avgLatencyMs": item.latency / float64(item.total)})
+		routeRows = append(routeRows, map[string]any{"domain": parts[0], "path": parts[1], "requests": item.total, "blocked": item.blocked, "percent": percent(item.total, len(input.events)), "avgLatencyMs": item.latency / float64(item.total)})
 	}
 	sort.Slice(domainRows, func(i, j int) bool { return domainRows[i]["requests"].(int) > domainRows[j]["requests"].(int) })
 	sort.Slice(routeRows, func(i, j int) bool { return routeRows[i]["requests"].(int) > routeRows[j]["requests"].(int) })

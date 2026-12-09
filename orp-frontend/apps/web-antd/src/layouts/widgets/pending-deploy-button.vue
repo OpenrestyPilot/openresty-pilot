@@ -15,7 +15,7 @@ const publishStore = usePublishStore();
 
 const tooltipTitle = computed(() =>
   publishStore.pendingCount > 0
-    ? `${publishStore.pendingCount} 个实例配置变更待下发，点击进入配置比对`
+    ? `${publishStore.pendingCount} 个实例待下发`
     : '配置比对与下发',
 );
 
@@ -26,14 +26,14 @@ function goPublish() {
 
 <template>
   <Tooltip :title="tooltipTitle" placement="bottom">
-    <Badge :count="publishStore.pendingCount" :offset="[-4, 4]" :overflow-count="99">
+    <Badge :count="publishStore.pendingCount" :offset="[-2, 2]" :overflow-count="99">
       <button
         aria-label="配置比对与下发"
-        class="hover:bg-accent hover:text-foreground flex size-8 cursor-pointer items-center justify-center rounded-md bg-transparent text-sm"
+        class="hover:bg-accent hover:text-foreground flex size-8 cursor-pointer items-center justify-center rounded-md bg-transparent text-sm transition-colors"
         type="button"
         @click="goPublish"
       >
-        <GitCompareIcon class="size-[18px]" />
+        <GitCompareIcon class="size-4" />
       </button>
     </Badge>
   </Tooltip>

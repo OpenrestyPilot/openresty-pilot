@@ -26,7 +26,7 @@ const [Form, formApi] = useVbenForm({
   schema: [
     {
       component: 'Input',
-      componentProps: { placeholder: '2-32 位，小写字母开头' },
+      componentProps: { placeholder: '例如：net_ops' },
       dependencies: {
         disabled: (values) => Boolean(values._edit),
         triggerFields: ['_edit'],
@@ -41,11 +41,11 @@ const [Form, formApi] = useVbenForm({
       componentProps: { maxLength: 64, placeholder: '例如：网络运维组' },
       fieldName: 'name',
       label: '角色名称',
-      rules: z.string().min(1, { message: '请输入角色名称' }),
+      rules: z.string().min(1, { message: '角色名称为必填项' }),
     },
     {
       component: 'Textarea',
-      componentProps: { rows: 3, maxLength: 200, placeholder: '描述该角色的职责范围' },
+      componentProps: { maxLength: 200, placeholder: '例如：负责网关配置发布与节点巡检', rows: 3 },
       fieldName: 'description',
       label: '角色描述',
     },
@@ -60,11 +60,11 @@ const [Form, formApi] = useVbenForm({
           ];
         },
         mode: 'multiple',
-        placeholder: '选择允许访问的中心；不选择时仅能访问全局配置',
+        placeholder: '按中心名称选择，可多选',
       },
       fieldName: 'centerIds',
       label: '中心范围',
-      help: '此范围同时限制中心列表、节点及其代理配置。全部中心不能与单独中心同时选择。',
+      help: '不选择时仅能访问全局配置；此范围同时限制中心列表、节点及其代理配置，全部中心不能与单独中心同时选择',
     },
     {
       component: 'RadioGroup',
@@ -89,7 +89,7 @@ const [Modal, modalApi] = useVbenModal<{ record?: RbacRoleItem }>({
   fullscreenButton: false,
   onBeforeClose,
   async onConfirm() {
-    await formApi.submitForm();
+    await formApi.validateAndSubmitForm();
   },
   async onOpenChange(isOpen: boolean) {
     if (isOpen) {

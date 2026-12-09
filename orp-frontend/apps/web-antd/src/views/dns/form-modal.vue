@@ -20,7 +20,14 @@ const editId = ref(0);
 
 const { markDirty, onBeforeClose, resetDirty } = useDirtyGuard();
 
+/** 全表单同一 label 宽度，字段宽度与间距落在 4px 网格。 */
+const LABEL_CLASS = 'w-32 min-w-32 whitespace-nowrap';
+
 const [Form, formApi] = useVbenForm({
+  commonConfig: {
+    componentProps: { class: 'w-full' },
+    labelClass: LABEL_CLASS,
+  },
   handleValuesChange: () => markDirty(),
   handleSubmit: onSubmit,
   schema: [
@@ -29,22 +36,20 @@ const [Form, formApi] = useVbenForm({
       componentProps: {
         allowClear: false,
         showSearch: true,
-
         optionFilterProp: 'label',
-
         api: async () => {
           const res = await listCentersApi({ page: 1, pageSize: 200 });
           return res.items.map((item) => ({ label: item.name, value: item.id }));
         },
-        placeholder: '请选择所属中心',
+        placeholder: '例如：华东生产中心',
       },
       fieldName: 'centerId',
       label: '所属中心',
-      rules: z.number({ message: '请选择所属中心' }).min(1, { message: '请选择所属中心' }),
+      rules: z.number({ message: '尚未选择所属中心' }).min(1, { message: '尚未选择所属中心' }),
     },
     {
       component: 'Input',
-      componentProps: { placeholder: '例如：10.60.0.11' },
+      componentProps: { placeholder: '例如：192.0.2.10' },
       fieldName: 'address',
       label: '解析服务器地址',
       rules: z
@@ -66,11 +71,10 @@ const [Form, formApi] = useVbenForm({
     },
     {
       component: 'InputNumber',
-      componentProps: { max: 60, min: 1, placeholder: '单位：秒', precision: 0 },
+      componentProps: { max: 60, min: 1, precision: 0 },
       defaultValue: 2,
       fieldName: 'timeoutSec',
-      label: '超时时间',
-      help: '1-60 秒',
+      label: '超时时间（秒）',
       rules: z
         .number({ message: '请输入超时时间' })
         .int()
@@ -79,11 +83,10 @@ const [Form, formApi] = useVbenForm({
     },
     {
       component: 'InputNumber',
-      componentProps: { max: 3600, min: 1, placeholder: '单位：秒', precision: 0 },
+      componentProps: { max: 3600, min: 1, precision: 0 },
       defaultValue: 30,
       fieldName: 'cacheTtlSec',
-      label: '有效缓存时间',
-      help: '1-3600 秒',
+      label: '有效缓存时间（秒）',
       rules: z
         .number({ message: '请输入有效缓存时间' })
         .int()

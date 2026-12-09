@@ -1,0 +1,65 @@
+/*
+ * ORP 共享层补丁（unslop 九轮 pass）
+ *
+ * 这里只放 ant-design-vue 组件令牌落不到 DOM 的兜底规则，
+ * 以及全站同一语义只允许一种写法的收敛规则。所有尺寸落在 4px 网格。
+ */
+
+/* 按钮不再带彩色硬投影：ConfigProvider 的 primaryShadow/defaultShadow 在本版本不生效。 */
+.ant-btn.ant-btn-primary,
+.ant-btn.ant-btn-default {
+  box-shadow: none;
+}
+
+/* 紧凑卡内边距 16：卡片与列表字段同一节奏。 */
+.ant-card-small > .ant-card-body {
+  padding: 16px;
+}
+
+/* 代码与配置片段：一块石墨面，亮暗主题都读得清，不再各页写死深色底。 */
+.orp-code {
+  border: 1px solid hsl(var(--border));
+  border-radius: 8px;
+  background: hsl(var(--muted));
+  color: hsl(var(--foreground));
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 12px;
+  line-height: 20px;
+  padding: 12px 16px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* 等宽读数：KPI、版本、摘要、密钥共用一套，数字对齐。 */
+.orp-mono {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 空态只有一个高度与一种文案节奏。 */
+.orp-empty {
+  padding: 40px 16px;
+  text-align: center;
+}
+
+/* 键盘可聚焦时才显示焦点环。 */
+button:focus-visible,
+a:focus-visible,
+.orp-focus:focus-visible {
+  outline: 2px solid hsl(var(--primary) / 60%);
+  outline-offset: 2px;
+}
+
+/* 列表行悬停：表面提亮一档，不做渐变与光晕。 */
+.ant-table-row:hover > td {
+  background: hsl(var(--muted) / 60%);
+}
+
+/* 弹层圆角与卡片一致；抽屉只圆内边。 */
+.ant-modal-content {
+  border-radius: 12px;
+}
+
+.ant-drawer-content {
+  border-radius: 12px 0 0 12px;
+}

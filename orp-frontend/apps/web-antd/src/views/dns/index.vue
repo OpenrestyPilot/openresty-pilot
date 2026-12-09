@@ -1,14 +1,15 @@
 <script lang="ts" setup>
-import type { DnsResolver } from '#/api';
 import type { VbenFormProps } from '#/adapter/form';
 import type { VxeGridProps } from '#/adapter/vxe-table';
+import type { DnsResolver } from '#/api';
 
 import { Page, useVbenModal } from '@vben/common-ui';
 
-import { Button, Modal as AntModal, Tooltip } from 'ant-design-vue';
+import { Button, Tooltip } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { deleteDnsResolverApi, listCentersApi, listDnsResolversApi } from '#/api';
+import { confirmRemoval } from '#/utils/ui';
 
 import DnsFormModal from './form-modal.vue';
 
@@ -63,15 +64,13 @@ const gridOptions: VxeGridProps<DnsResolver> = {
     },
     {
       field: 'timeoutSec',
-      slots: { default: 'timeout' },
-      title: '超时时间',
-      width: 110,
+      title: '超时时间（秒）',
+      width: 120,
     },
     {
       field: 'cacheTtlSec',
-      slots: { default: 'cache' },
-      title: '有效缓存时间',
-      width: 130,
+      title: '有效缓存时间（秒）',
+      width: 150,
     },
     {
       field: 'action',
@@ -81,6 +80,7 @@ const gridOptions: VxeGridProps<DnsResolver> = {
       width: 150,
     },
   ],
+  emptyText: '暂无解析器',
   height: 'auto',
   minHeight: 480,
   pagerConfig: {},
@@ -116,10 +116,9 @@ function onEdit(row: DnsResolver) {
 }
 
 function onDelete(row: DnsResolver) {
-  AntModal.confirm({
-    content: '删除后该解析服务器不再参与域名解析。',
-    okButtonProps: { danger: true },
-    okText: '确认删除',
+  confirmRemoval({
+    detail: '删除后该解析服务器不再参与域名解析',
+    label: `解析器 ${row.address}:${row.port}`,
     onOk: async () => {
       try {
         await deleteDnsResolverApi(row.id);
@@ -128,7 +127,6 @@ function onDelete(row: DnsResolver) {
         // 错误提示由请求拦截器统一处理
       }
     },
-    title: `确认删除解析器 ${row.address}:${row.port}？`,
   });
 }
 </script>
@@ -139,27 +137,24 @@ function onDelete(row: DnsResolver) {
     description="按中心配置 DNS 域名解析服务器、超时与缓存策略。"
     title="DNS 解析器管理"
   >
-    <Grid table-title="DNS Resolver 列表">
+    <Grid>
       <template #toolbar-tools>
         <Button v-access:code="'orp:config:write'" type="primary" @click="onCreate">新增解析器</Button>
       </template>
       <template #layer>
         <Tooltip
-          title="真动态 (Lua Resolver)：解析器配置由 Lua 运行时动态加载，零 Reload、零闪断，变更即时生效。"
+          title="真动态（Lua Resolver）：解析器配置由 Lua 运行时动态加载，零 Reload、零闪断，变更即时生效。"
         >
           <span
-            class="inline-flex cursor-help items-center gap-1 text-xs text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200"
+            class="inline-flex cursor-help items-center rounded border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground"
           >
-            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-            真动态 (Lua Resolver)
+            真动态（Lua Resolver）
           </span>
         </Tooltip>
       </template>
       <template #address="{ row }">
-        {{ row.address }}:{{ row.port }}
+        <span class="orp-mono text-xs">{{ row.address }}:{{ row.port }}</span>
       </template>
-      <template #timeout="{ row }">{{ row.timeoutSec }} 秒</template>
-      <template #cache="{ row }">{{ row.cacheTtlSec }} 秒</template>
       <template #action="{ row }">
         <Button v-access:code="'orp:config:write'" size="small" type="link" @click="onEdit(row)">编辑</Button>
         <Button v-access:code="'orp:config:write'" danger size="small" type="link" @click="onDelete(row)">删除</Button>

@@ -116,7 +116,7 @@ const [Form, formApi] = useVbenForm({
       componentProps: {
         disabled: runtimeManaged,
         options: groupOptions,
-        placeholder: '选择所属分组',
+        placeholder: '例如：系统基础',
         showSearch: true,
       },
       defaultValue: '系统基础',
@@ -130,7 +130,7 @@ const [Form, formApi] = useVbenForm({
       componentProps: {
         disabled: runtimeManaged,
         options: TYPE_OPTIONS,
-        placeholder: '选择参数类型',
+        placeholder: '例如：字符串',
       },
       defaultValue: 'string',
       fieldName: 'type',
@@ -141,7 +141,7 @@ const [Form, formApi] = useVbenForm({
     {
       component: 'Input',
       componentProps: {
-        placeholder: '按所选类型输入，例如：ORP / true / 30',
+        placeholder: '例如：ORP',
       },
       fieldName: 'value',
       help: '按所选参数类型进行格式校验（可选运行项可留空，JSON 非法将阻断保存）',
@@ -156,7 +156,7 @@ const [Form, formApi] = useVbenForm({
         disabled: runtimeManaged,
         options: [
           { label: '启用', value: 'enabled' },
-          { label: '禁用', value: 'disabled' },
+          { label: '停用', value: 'disabled' },
         ],
       },
       defaultValue: 'enabled',
@@ -179,7 +179,7 @@ const [Form, formApi] = useVbenForm({
     {
       component: 'Textarea',
       componentProps: {
-        placeholder: '配置用途说明，例如：控制面平台展示名称',
+        placeholder: '例如：控制面平台展示名称',
         rows: 2,
       },
       fieldName: 'description',
@@ -247,6 +247,28 @@ const [Modal, modalApi] = useVbenModal<{ record?: OrpSetting }>({
   },
 });
 
+/** 顶部提示：运行配置与敏感信息两条说明合并为一条，避免两条 Alert 叠放 */
+const topNotice = computed<null | { message: string; type: 'info' | 'warning' }>(
+  () => {
+    if (!isEdit.value) return null;
+    const record = modalApi.getData()?.record;
+    const parts: string[] = [];
+    if (runtimeManaged.value) {
+      parts.push(
+        `运行配置：${record?.envKey} 环境变量优先级高于数据库配置。${record?.restartRequired ? '修改后需重启控制面生效。' : '本配置运行时读取。'}`,
+      );
+    }
+    if (editSensitive.value) {
+      parts.push('该配置项为敏感信息：值默认脱敏回填，查看明文后方可编辑新值。');
+    }
+    if (parts.length === 0) return null;
+    return {
+      message: parts.join(' '),
+      type: editSensitive.value ? 'warning' : 'info',
+    };
+  },
+);
+
 /** 重置：恢复打开时的内容 */
 async function onReset() {
   await formApi.setValues(initialSnapshot);
@@ -296,10 +318,10 @@ async function onSubmit(values: Record<string, any>) {
     };
     if (isEdit.value) {
       await updateSettingApi(editId.value, payload);
-      message.success('系统配置已更新，列表已同步刷新');
+      message.success('系统配置已更新');
     } else {
       await createSettingApi(payload);
-      message.success('系统配置创建成功，列表已同步刷新');
+      message.success('系统配置创建成功');
     }
     resetDirty();
     modalApi.close();
@@ -315,18 +337,11 @@ async function onSubmit(values: Record<string, any>) {
 <template>
   <Modal class="w-[680px]">
     <Alert
-      v-if="isEdit && runtimeManaged"
+      v-if="topNotice"
       class="mb-4"
-      :message="`运行配置：${modalApi.getData()?.record?.envKey} 环境变量优先级高于数据库配置。${modalApi.getData()?.record?.restartRequired ? '修改后需重启控制面生效。' : '本配置运行时读取。'}`"
+      :message="topNotice.message"
       show-icon
-      type="info"
-    />
-    <Alert
-      v-if="isEdit && editSensitive"
-      class="mb-4"
-      message="该配置项为敏感信息：值默认脱敏回填，查看明文后方可编辑新值"
-      show-icon
-      type="warning"
+      :type="topNotice.type"
     />
     <Form />
     <template #footer>

@@ -1,7 +1,15 @@
-import { initPreferences } from '@vben/preferences';
+import { initPreferences, updatePreferences } from '@vben/preferences';
 import { unmountGlobalLoading } from '@vben/utils';
 
-import { overridesPreferences, preferencesExtension } from './preferences';
+import { overridesPreferences } from './preferences';
+
+/**
+ * 设计语言版本。旧浏览器缓存里的偏好优先于 overrides（vben 的合并顺序），
+ * 会把品牌色、圆角与页脚带回旧值。设计语言只迁移一次，之后用户在偏好面板里的
+ * 选择仍然生效。
+ */
+const DESIGN_REV_KEY = 'orp-design-rev';
+const DESIGN_REV = '1';
 
 /**
  * 应用初始化完成之后再进行页面加载渲染
@@ -15,10 +23,21 @@ async function initApplication() {
 
   // app偏好设置初始化
   await initPreferences({
-    extension: preferencesExtension,
     namespace,
     overrides: overridesPreferences,
   });
+
+  if (localStorage.getItem(DESIGN_REV_KEY) !== DESIGN_REV) {
+    updatePreferences({
+      footer: { enable: false },
+      theme: {
+        builtinType: 'default',
+        colorPrimary: 'hsl(174 74% 27%)',
+        radius: '0.5',
+      },
+    });
+    localStorage.setItem(DESIGN_REV_KEY, DESIGN_REV);
+  }
 
   // 启动应用并挂载
   // vue应用主要逻辑及视图

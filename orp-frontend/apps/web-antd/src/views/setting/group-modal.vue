@@ -12,7 +12,6 @@ import {
   Checkbox,
   Input,
   InputNumber,
-  Modal as AntModal,
   Radio,
   RadioGroup,
   Select,
@@ -30,6 +29,7 @@ import {
   updateSettingGroupApi,
 } from '#/api';
 import { useDirtyGuard } from '#/composables/use-dirty-guard';
+import { confirmAction, confirmRemoval } from '#/utils/ui';
 
 defineOptions({ name: 'SettingGroupModal' });
 
@@ -102,12 +102,12 @@ function formDirty(): boolean {
 /** 表单返回列表：有未保存修改时二次确认 */
 function onFormBack() {
   if (formDirty()) {
-    AntModal.confirm({
-      content: '当前分组编辑内容尚未保存，确认放弃并返回列表？',
-      okButtonProps: { danger: true },
+    confirmAction({
+      danger: true,
+      detail: '当前分组编辑内容尚未保存，返回列表后修改将丢失',
       okText: '放弃修改',
       onOk: () => backToList(),
-      title: '未保存的修改',
+      title: '放弃未保存的修改？',
     });
     return;
   }
@@ -175,7 +175,7 @@ async function onFormSave() {
     };
     if (isEditForm.value && formTarget.value) {
       await updateSettingGroupApi(formTarget.value.id, payload);
-      message.success('分组已更新，配置页导航展示已同步刷新');
+      message.success('分组已更新');
     } else {
       await createSettingGroupApi(payload);
       message.success(`自定义分组「${payload.name}」创建成功`);
@@ -234,10 +234,9 @@ async function onDrop(index: number) {
 function onDelete(g: OrpSettingGroup) {
   if (g.isSystem) return;
   if (g.settingCount === 0) {
-    AntModal.confirm({
-      content: '该分组下暂无配置项，删除后将从配置页导航中移除。',
-      okButtonProps: { danger: true },
-      okText: '确认删除',
+    confirmRemoval({
+      detail: '该分组下暂无配置项，删除后将从配置页导航中移除',
+      label: `分组「${g.name}」`,
       onOk: async () => {
         try {
           await deleteSettingGroupApi(g.id);
@@ -248,7 +247,6 @@ function onDelete(g: OrpSettingGroup) {
           // 错误提示由请求拦截器统一处理
         }
       },
-      title: `确认删除分组「${g.name}」？`,
     });
     return;
   }
@@ -311,7 +309,7 @@ const [Modal, modalApi] = useVbenModal({
 </script>
 
 <template>
-  <Modal class="w-[520px]">
+  <Modal class="w-[560px]">
     <!-- 分组列表视图 -->
     <div v-if="view === 'list'">
       <div class="mb-3 flex items-center justify-between gap-2">
@@ -322,7 +320,7 @@ const [Modal, modalApi] = useVbenModal({
         </span>
         <Button size="small" type="primary" @click="onAdd">新增分组</Button>
       </div>
-      <div class="max-h-[420px] space-y-2 overflow-y-auto pr-1">
+      <div class="max-h-96 space-y-2 overflow-y-auto pr-1">
         <div
           v-for="(g, i) in groups"
           :key="g.id"
@@ -355,19 +353,19 @@ const [Modal, modalApi] = useVbenModal({
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2">
               <span class="truncate text-sm font-medium">{{ g.name }}</span>
-              <Tag :color="g.isSystem ? 'blue' : 'purple'" class="text-xs">
+              <Tag class="text-xs">
                 {{ g.isSystem ? '系统内置' : '自定义' }}
               </Tag>
             </div>
-            <div class="text-muted-foreground truncate font-mono text-xs">
+            <div class="text-muted-foreground orp-mono truncate text-xs">
               {{ g.code }} · {{ g.settingCount }} 个配置项
             </div>
           </div>
           <InputNumber
             :min="1"
             :value="g.sortOrder"
+            class="w-20"
             size="small"
-            style="width: 72px"
             title="调整排序序号（越小越靠前，即时生效）"
             @change="(v) => onSortChange(g, v)"
           />
@@ -398,7 +396,7 @@ const [Modal, modalApi] = useVbenModal({
       />
       <div>
         <div class="mb-1 text-sm">
-          <span class="text-red-500">*</span> 分组名称
+          <span class="mr-1 text-destructive" aria-hidden="true">*</span>分组名称
         </div>
         <Input
           v-model:value="form.name"
@@ -406,13 +404,13 @@ const [Modal, modalApi] = useVbenModal({
           placeholder="例如：告警集成配置"
           @input="markDirty"
         />
-        <div v-if="errors.name" class="mt-1 text-xs text-red-500">
+        <div v-if="errors.name" class="mt-1 text-destructive text-xs">
           {{ errors.name }}
         </div>
       </div>
       <div>
         <div class="mb-1 text-sm">
-          <span v-if="!isEditForm" class="text-red-500">*</span> 分组编码
+          <span v-if="!isEditForm" class="mr-1 text-destructive" aria-hidden="true">*</span>分组编码
         </div>
         <Input
           v-model:value="form.code"
@@ -420,7 +418,7 @@ const [Modal, modalApi] = useVbenModal({
           placeholder="例如：custom_alert"
           @input="markDirty"
         />
-        <div v-if="errors.code" class="mt-1 text-xs text-red-500">
+        <div v-if="errors.code" class="mt-1 text-destructive text-xs">
           {{ errors.code }}
         </div>
         <div v-else class="text-muted-foreground mt-1 text-xs">
@@ -479,7 +477,7 @@ const [Modal, modalApi] = useVbenModal({
           type="error"
         />
         <Checkbox v-model:checked="riskConfirmed" @change="markDirty">
-          我已知晓风险，确认级联删除
+          已了解将永久删除 {{ dangerTarget?.settingCount }} 个配置项
         </Checkbox>
       </template>
     </div>

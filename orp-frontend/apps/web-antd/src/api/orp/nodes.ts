@@ -9,7 +9,7 @@ import type {
   PageResult,
 } from './types';
 
-import { redirectToLoginOnUnauthorized, requestClient } from '#/api/request';
+import { requestClient } from '#/api/request';
 import { useAccessStore } from '@vben/stores';
 
 export function listNodesApi(
@@ -95,8 +95,7 @@ export async function consumeNodeMetricEvents(
       });
       if (!response.ok || !response.body) {
         if (response.status === 401) {
-          await redirectToLoginOnUnauthorized();
-          throw new Error('登录状态已失效');
+                    throw new Error('登录状态已失效');
         }
         if (response.status === 403) throw new Error('当前账号没有查看该节点的权限');
         throw new Error(`节点指标连接失败（HTTP ${response.status}）`);
@@ -121,8 +120,7 @@ export async function consumeNodeMetricEvents(
             else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
           }
           if (event === 'metrics-auth-error') {
-            await redirectToLoginOnUnauthorized();
-            throw new Error('登录状态已失效');
+                        throw new Error('登录状态已失效');
           }
           if (event === 'metrics' && data.length > 0) {
             const envelope = JSON.parse(data.join('\n')) as {

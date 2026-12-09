@@ -20,7 +20,14 @@ const editId = ref(0);
 
 const { markDirty, onBeforeClose, resetDirty } = useDirtyGuard();
 
+/** 全表单同一 label 宽度，避免只有一个字段自定义宽度导致列不对齐。 */
+const LABEL_CLASS = 'w-24 min-w-24 whitespace-nowrap';
+
 const [Form, formApi] = useVbenForm({
+  commonConfig: {
+    componentProps: { class: 'w-full' },
+    labelClass: LABEL_CLASS,
+  },
   handleValuesChange: () => markDirty(),
   handleSubmit: onSubmit,
   schema: [
@@ -51,26 +58,24 @@ const [Form, formApi] = useVbenForm({
       component: 'Textarea',
       componentProps: {
         maxLength: 200,
-        placeholder: '中心的用途、归属等备注描述（可选）',
+        placeholder: '例如：华东区主力生产中心，承载核心业务',
         rows: 3,
         showCount: true,
       },
       fieldName: 'description',
+      help: '中心的用途、归属等备注，可选',
       label: '备注描述',
-      labelClass: 'w-[100px] min-w-[100px]',
-      wrapperClass: 'w-full',
     },
     {
       component: 'InputNumber',
-      componentProps: { min: -90, max: 90, precision: 6, placeholder: '例如：31.2304', style: { width: '100%' } },
+      componentProps: { min: -90, max: 90, precision: 6, placeholder: '例如：31.2304' },
       fieldName: 'latitude',
       help: '与经度同时填写后，大屏可标出该中心位置',
-      labelClass: 'whitespace-nowrap',
       label: '纬度（可选）',
     },
     {
       component: 'InputNumber',
-      componentProps: { min: -180, max: 180, precision: 6, placeholder: '例如：121.4737', style: { width: '100%' } },
+      componentProps: { min: -180, max: 180, precision: 6, placeholder: '例如：121.4737' },
       fieldName: 'longitude',
       label: '经度（可选）',
     },

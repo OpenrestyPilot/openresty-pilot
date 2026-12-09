@@ -19,6 +19,7 @@
 cd orp-backend
 go test ./...
 go run ./cmd/control-plane
+go run ./cmd/control-plane onboard --node-host <OpenResty 主机>   # 接入向导 + 连通性自检
 ```
 
 控制面默认监听 `:8081`，数据库连接通过 `ORP_DB_*` 环境变量配置。单体构建入口是仓库根目录 `build.sh` 和 `deploy/Dockerfile`。

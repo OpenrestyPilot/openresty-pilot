@@ -1,18 +1,11 @@
 <script lang="ts" setup>
-import type { NotificationItem } from '@vben/layouts';
-
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { AuthenticationLoginExpiredModal } from '@vben/common-ui';
 import { useWatermark } from '@vben/hooks';
 import { CircleHelp, SvgGithubIcon } from '@vben/icons';
-import {
-  BasicLayout,
-  LockScreen,
-  Notification,
-  UserDropdown,
-} from '@vben/layouts';
+import { BasicLayout, LockScreen, UserDropdown } from '@vben/layouts';
 import { preferences, usePreferences } from '@vben/preferences';
 import { useAccessStore, useUserStore } from '@vben/stores';
 import { openWindow } from '@vben/utils';
@@ -23,84 +16,35 @@ import LoginForm from '#/views/_core/authentication/login.vue';
 import OtpVerifyModal from '#/views/_core/authentication/otp-verify-modal.vue';
 
 import PendingDeployButton from './widgets/pending-deploy-button.vue';
-
-const publishStore = usePublishStore();
-
-const notifications = ref<NotificationItem[]>([
-  {
-    id: 1,
-    avatar: 'https://avatar.vercel.sh/vercel.svg?text=VB',
-    date: '3小时前',
-    isRead: true,
-    message: '描述信息描述信息描述信息',
-    title: '收到了 14 份新周报',
-  },
-  {
-    id: 2,
-    avatar: 'https://avatar.vercel.sh/1',
-    date: '刚刚',
-    isRead: false,
-    message: '描述信息描述信息描述信息',
-    title: '朱偏右 回复了你',
-  },
-  {
-    id: 3,
-    avatar: 'https://avatar.vercel.sh/1',
-    date: '2024-01-01',
-    isRead: false,
-    message: '描述信息描述信息描述信息',
-    title: '曲丽丽 评论了你',
-  },
-  {
-    id: 4,
-    avatar: 'https://avatar.vercel.sh/satori',
-    date: '1天前',
-    isRead: false,
-    message: '描述信息描述信息描述信息',
-    title: '代办提醒',
-  },
-  {
-    id: 5,
-    avatar: 'https://avatar.vercel.sh/satori',
-    date: '1天前',
-    isRead: false,
-    message: '描述信息描述信息描述信息',
-    title: '跳转Workspace示例',
-    link: '/workspace',
-  },
-  {
-    id: 6,
-    avatar: 'https://avatar.vercel.sh/satori',
-    date: '1天前',
-    isRead: false,
-    message: '描述信息描述信息描述信息',
-    title: '跳转外部链接示例',
-    link: 'https://doc.vben.pro',
-  },
-]);
+import ViewModeSwitch from './widgets/view-mode-switch.vue';
+import { heartbeatSessionApi } from '#/api';
 
 const router = useRouter();
+const publishStore = usePublishStore();
+const accessStore = useAccessStore();
+const userStore = useUserStore();
+const authStore = useAuthStore();
+const { destroyWatermark, updateWatermark } = useWatermark();
+const { isDark } = usePreferences();
 
 function refreshPendingBadge() {
-  // The publish page fetches and stores this summary itself.
-  if (router.currentRoute.value.path !== '/config-publish') {
+  // 发布页自己拉取并维护这份摘要，避免重复请求。
+  if (router.currentRoute.value.name !== 'ConfigPublish') {
     publishStore.refresh();
   }
 }
 
 onMounted(refreshPendingBadge);
-watch(
-  () => router.currentRoute.value.fullPath,
-  refreshPendingBadge,
-);
-const userStore = useUserStore();
-const authStore = useAuthStore();
-const accessStore = useAccessStore();
-const { destroyWatermark, updateWatermark } = useWatermark();
-const { isDark } = usePreferences();
-const showDot = computed(() =>
-  notifications.value.some((item) => !item.isRead),
-);
+let sessionHeartbeat: ReturnType<typeof setInterval> | undefined;
+onMounted(() => {
+  sessionHeartbeat = setInterval(() => {
+    if (accessStore.accessToken) void heartbeatSessionApi().catch(() => {});
+  }, 30_000);
+});
+onUnmounted(() => {
+  if (sessionHeartbeat) clearInterval(sessionHeartbeat);
+});
+watch(() => router.currentRoute.value.fullPath, refreshPendingBadge);
 
 const menus = computed(() => [
   {
@@ -133,7 +77,7 @@ const menus = computed(() => [
       });
     },
     icon: CircleHelp,
-    text: $t('ui.widgets.qa'),
+    text: '提交问题',
   },
 ]);
 
@@ -144,85 +88,27 @@ const avatar = computed(() => {
   );
 });
 
+const accountLabel = computed(
+  () => userStore.userInfo?.username || userStore.userInfo?.realName || '',
+);
+
 async function handleLogout() {
   await authStore.logout(false);
-}
-
-function handleNoticeClear() {
-  notifications.value = [];
-}
-
-function markRead(id: number | string) {
-  const item = notifications.value.find((item) => item.id === id);
-  if (item) {
-    item.isRead = true;
-  }
-}
-
-function remove(id: number | string) {
-  notifications.value = notifications.value.filter((item) => item.id !== id);
-}
-
-function handleMakeAll() {
-  notifications.value.forEach((item) => (item.isRead = true));
-}
-
-const viewAll = () => {};
-
-const handleClick = (item: NotificationItem) => {
-  // 如果通知项有链接，点击时跳转
-  if (item.link) {
-    navigateTo(item.link, item.query, item.state);
-  }
-};
-
-function navigateTo(
-  link: string,
-  query?: Record<string, any>,
-  state?: Record<string, any>,
-) {
-  if (link.startsWith('http://') || link.startsWith('https://')) {
-    // 外部链接，在新标签页打开
-    window.open(link, '_blank');
-  } else {
-    // 内部路由链接，支持 query 参数和 state
-    router.push({
-      path: link,
-      query: query || {},
-      state,
-    });
-  }
 }
 
 watch(
   () => ({
     enable: preferences.app.watermark,
     content: preferences.app.watermarkContent,
-    isDark: isDark.value,
   }),
-  async ({ enable, content, isDark: isDarkValue }) => {
+  async ({ enable, content }) => {
     if (enable) {
-      const watermarkColor = isDarkValue
-        ? 'rgba(255, 255, 255, 0.12)'
-        : 'rgba(0, 0, 0, 0.12)';
-
+      // 纯色水印：不伪造渐变，透明度交给水印组件默认值。
       await updateWatermark({
-        advancedStyle: {
-          colorStops: [
-            {
-              color: watermarkColor,
-              offset: 0,
-            },
-            {
-              color: watermarkColor,
-              offset: 1,
-            },
-          ],
-          type: 'linear',
-        },
         content:
           content ||
-          `${userStore.userInfo?.username} - ${userStore.userInfo?.realName}`,
+          `${userStore.userInfo?.username ?? ''} ${userStore.userInfo?.realName ?? ''}`.trim() ||
+          'ORP',
       });
     } else {
       destroyWatermark();
@@ -246,23 +132,15 @@ watch(
         :avatar
         :menus
         :text="userStore.userInfo?.realName"
-        description="ann.vben@gmail.com"
-        tag-text="Pro"
+        :description="accountLabel"
         @clear-preferences-and-logout="handleLogout"
         @logout="handleLogout"
       />
     </template>
-    <template #notification>
-      <Notification
-        :dot="showDot"
-        :notifications="notifications"
-        @clear="handleNoticeClear"
-        @read="(item) => item.id && markRead(item.id)"
-        @remove="(item) => item.id && remove(item.id)"
-        @make-all="handleMakeAll"
-        @on-click="handleClick"
-        @view-all="viewAll"
-      />
+    <template #header-left-101>
+      <div class="mx-1 flex shrink-0 items-center">
+        <ViewModeSwitch />
+      </div>
     </template>
     <template #header-right-0>
       <PendingDeployButton />
@@ -282,16 +160,3 @@ watch(
     </template>
   </BasicLayout>
 </template>
-
-<style>
-/* 用户下拉菜单点击态反馈：按压时缩进 + 高亮（data-slot 为 reka-ui DropdownMenuItem 标记） */
-.vben-header .dropdown-menu-content [data-slot='dropdown-menu-item'] {
-  transition:
-    padding-left 0.12s ease,
-    background-color 0.12s ease;
-}
-
-.vben-header .dropdown-menu-content [data-slot='dropdown-menu-item']:active {
-  padding-left: 4px;
-}
-</style>

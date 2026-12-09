@@ -28,9 +28,20 @@ export interface PublishSummary {
 
 /** diff 行：1=新增 -1=删除 0=上下文；segs 为行内字符级差异区间 [起,止) */
 export interface PublishDiffLine {
+  /** 该行只是位置变化（不算内容新增/删除） */
+  moved?: boolean;
   s: string;
   segs?: [number, number][];
   t: -1 | 0 | 1;
+}
+
+/** 渲染产物中一段连续行的归属资源（比对页用来显示"这行来自哪个站点"） */
+export interface PublishDiffSegment {
+  end: number;
+  id: number;
+  kind: string;
+  name: string;
+  start: number;
 }
 
 /** 配置变更事件 */
@@ -56,6 +67,9 @@ export interface PublishDiffResult {
   centerName: string;
   delCount: number;
   diff: PublishDiffLine[];
+  /** 本次比对实际采用的过滤口径 */
+  ignore?: { comments: boolean; whitespace: boolean };
+  segments?: PublishDiffSegment[];
   events: PublishChangeEvent[];
   expectedText: string;
   lastPublishedAt: null | string;
@@ -148,14 +162,52 @@ export interface PublishHistoryParams {
   pageSize?: number;
 }
 
+/** 发布通道状态：agent=Node Agent 心跳在线，demo=本机演示容器，none=尚未接入 */
+export interface PublishChannelNode {
+  bootstrapAvailable: boolean;
+  centerId: number;
+  centerName: string;
+  channel: 'agent' | 'demo' | 'none';
+  host: string;
+  id: number;
+  name: string;
+  ready: boolean;
+  reason: null | string;
+  status: string;
+}
+
+export interface PublishChannelState {
+  /** 节点可访问的 Agent 地址（生成接入命令的前置条件） */
+  agentPublicUrl: string;
+  agentPublicUrlConfigured: boolean;
+  nodes: PublishChannelNode[];
+  totals: {
+    agentCount: number;
+    demoCount: number;
+    nodeTotal: number;
+    readyCount: number;
+    unreadyCount: number;
+  };
+}
+
+/** 各节点发布通道就绪度（接入引导用） */
+export function getPublishChannelApi(): Promise<PublishChannelState> {
+  return requestClient.get('/orp/publish/channel');
+}
+
 /** 待下发变更汇总（顶栏角标 + 配置比对页分组数据） */
 export function getPublishSummaryApi(): Promise<PublishSummary> {
   return requestClient.get('/orp/publish/summary');
 }
 
 /** 单实例配置差异（期望配置 vs 当前运行配置） */
-export function getPublishDiffApi(nodeId: number): Promise<PublishDiffResult> {
-  return requestClient.get('/orp/publish/diff', { params: { nodeId } });
+export function getPublishDiffApi(
+  nodeId: number,
+  ignore: string[] = [],
+): Promise<PublishDiffResult> {
+  return requestClient.get('/orp/publish/diff', {
+    params: { ignore: ignore.length ? ignore.join(',') : undefined, nodeId },
+  });
 }
 
 /** 发起下发（单实例「保存并下发」或批量下发） */

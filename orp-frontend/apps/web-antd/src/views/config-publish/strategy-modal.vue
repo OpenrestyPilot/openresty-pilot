@@ -62,7 +62,7 @@ watch(batchCount, (v) => {
 });
 
 const [Modal, modalApi] = useVbenModal<{ nodeIds?: number[] }>({
-  class: 'w-[640px]',
+  class: 'w-[680px]',
   footer: false,
   async onOpenChange(isOpen) {
     if (isOpen) {
@@ -107,23 +107,23 @@ function onConfirm() {
         type="success"
       />
 
-      <div class="rounded-md border border-gray-200 p-3 dark:border-gray-700">
+      <div class="rounded-md border border-border p-3">
         <RadioGroup v-model:value="mode" class="flex flex-col gap-3">
           <Radio value="all">
             <div class="inline-flex items-center gap-2">
               <span class="text-sm font-medium">全量下发</span>
-              <Tag class="!m-0" color="blue">一次到位</Tag>
+              <Tag class="!m-0">一次到位</Tag>
             </div>
-            <div class="mt-0.5 pl-6 text-xs text-gray-500">
+            <div class="mt-1 pl-6 text-xs text-muted-foreground">
               逐实例执行已选节点，下发失败会在进度页标明具体原因
             </div>
           </Radio>
           <Radio value="weighted">
             <div class="inline-flex items-center gap-2">
               <span class="text-sm font-medium">按节点权重分批</span>
-              <Tag class="!m-0" color="orange">金丝雀优先</Tag>
+              <Tag class="!m-0">金丝雀优先</Tag>
             </div>
-            <div class="mt-0.5 pl-6 text-xs text-gray-500">
+            <div class="mt-1 pl-6 text-xs text-muted-foreground">
               低权重实例最先下发验证，观察无异常后再推后续批次，降低故障爆炸半径
             </div>
           </Radio>
@@ -131,47 +131,47 @@ function onConfirm() {
       </div>
 
       <template v-if="mode === 'weighted'">
-        <div class="rounded-md border border-gray-200 p-3 dark:border-gray-700">
+        <div class="rounded-md border border-border p-3">
           <div class="mb-2 flex items-center justify-between">
             <span class="text-sm font-medium">批次划分</span>
             <div class="flex items-center gap-2">
-              <span class="text-xs text-gray-500">分批数（1-5）</span>
+              <span class="text-xs text-muted-foreground">分批数（1-5）</span>
               <InputNumber v-model:value="batchCount" :max="5" :min="1" size="small" />
             </div>
           </div>
-          <div class="space-y-1.5">
+          <div class="space-y-2">
             <div
               v-for="(batch, ix) in batchesPreview"
               :key="ix"
-              class="flex flex-wrap items-center gap-2 rounded bg-gray-50 px-2.5 py-1.5 dark:bg-gray-800/60"
+              class="flex flex-wrap items-center gap-2 rounded-md bg-muted px-3 py-2"
             >
-              <Tag class="!m-0" :color="ix === 0 ? 'orange' : 'geekblue'">
+              <Tag class="!m-0">
                 {{ ix === 0 ? '金丝雀批' : `第 ${ix + 1} 批` }}
               </Tag>
               <span
                 v-for="n in batch"
                 :key="n.id"
-                class="rounded border border-gray-200 bg-white px-1.5 py-0.5 font-mono text-xs dark:border-gray-600 dark:bg-gray-900"
+                class="rounded border border-border bg-card px-2 py-0.5 orp-mono text-xs"
               >
-                {{ n.name }} <span class="text-amber-600">W{{ n.weight }}</span>
+                {{ n.name }} 权重 {{ n.weight }}
               </span>
-              <span class="ml-auto text-xs text-gray-400">Σ权重 {{ batch.reduce((s, n) => s + n.weight, 0) }}</span>
+              <span class="ml-auto text-xs text-muted-foreground">权重合计 {{ batch.reduce((s, n) => s + n.weight, 0) }}</span>
             </div>
           </div>
         </div>
 
-        <div class="rounded-md border border-gray-200 p-3 dark:border-gray-700">
+        <div class="rounded-md border border-border p-3">
           <div class="flex items-center justify-between">
             <div>
               <div class="text-sm font-medium">金丝雀观察等待期</div>
-              <div class="mt-0.5 text-xs text-gray-500">
+              <div class="mt-1 text-xs text-muted-foreground">
                 金丝雀批下发完成后暂停，观察确认无异常再自动推进（期间可中止或立即推进）
               </div>
             </div>
             <Switch v-model:checked="canaryEnabled" />
           </div>
           <div v-if="canaryEnabled" class="mt-3 flex items-center gap-2">
-            <span class="text-xs text-gray-500">等待时长</span>
+            <span class="text-xs text-muted-foreground">等待时长</span>
             <RadioGroup v-model:value="canaryWait" size="small">
               <Radio v-for="w in WAIT_OPTIONS" :key="w" :value="w">
                 {{ w >= 60 ? `${w / 60} 分钟` : `${w} 秒` }}
@@ -181,9 +181,9 @@ function onConfirm() {
         </div>
       </template>
 
-      <div class="flex justify-end gap-2 border-t border-gray-100 pt-3 dark:border-gray-800">
+      <div class="flex justify-end gap-2 border-t border-border pt-3">
         <Button @click="modalApi.close()">取消</Button>
-        <Button :loading="confirming" danger type="primary" @click="onConfirm">
+        <Button :loading="confirming" type="primary" @click="onConfirm">
           按此策略下发（{{ nodeIds.length }} 实例）
         </Button>
       </div>

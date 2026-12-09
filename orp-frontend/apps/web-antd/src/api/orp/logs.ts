@@ -1,7 +1,7 @@
 /** 实时日志 API */
 import type { LogLine } from './types';
 
-import { redirectToLoginOnUnauthorized, requestClient } from '#/api/request';
+import { requestClient } from '#/api/request';
 import { useAccessStore } from '@vben/stores';
 
 /**
@@ -32,8 +32,7 @@ export async function consumeLogEvents(
   });
   if (!response.ok || !response.body) {
     if (response.status === 401) {
-      await redirectToLoginOnUnauthorized();
-      throw new Error('登录状态已失效，正在跳转登录页');
+            throw new Error('登录状态已失效，请重新登录');
     }
     if (response.status === 403) {
       throw new Error('当前账号没有查看实时日志的权限');
@@ -61,8 +60,7 @@ export async function consumeLogEvents(
         const payload = data.join('\n');
         if (event === 'logs') onLines(JSON.parse(payload) as LogLine[]);
         else if (event === 'log-auth-error') {
-          await redirectToLoginOnUnauthorized();
-          throw new Error('登录状态已失效，正在跳转登录页');
+                    throw new Error('登录状态已失效，请重新登录');
         }
         else if (event === 'log-error') {
           const parsed = JSON.parse(payload) as { message?: string };

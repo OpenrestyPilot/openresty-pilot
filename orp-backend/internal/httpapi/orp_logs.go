@@ -59,7 +59,7 @@ func (s *Server) orpLogs(w http.ResponseWriter, r *http.Request) {
 		orpFailure(w, 500, "日志目标损坏")
 		return
 	}
-	roles, err := s.accountRoles(r, usernameFromToken(r.Header.Get("Authorization")))
+	roles, err := s.accountRoles(r, s.authenticatedUsername(r))
 	if err != nil || !s.documentCenterScopeAllowed(r, roles, "orp:read", kind, resource) {
 		orpFailure(w, http.StatusForbidden, "无权访问该日志目标所属中心")
 		return

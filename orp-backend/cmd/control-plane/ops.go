@@ -59,6 +59,14 @@ func runCLI(args []string) error {
 		return showLogs(args)
 	case "run":
 		return runServer()
+	case "onboard":
+		return runOnboardCommand(args)
+	case "install":
+		return runInstallCommand(args)
+	case "setup":
+		return runSetupCommand(args)
+	case "local-node":
+		return runLocalNodeCommand(args)
 	case runCommand:
 		token, err := runID(args)
 		if err != nil {
@@ -83,12 +91,22 @@ func printUsage() {
   status     查看进程状态
   logs       查看最近日志（logs -f 持续跟踪）
   run        前台运行服务，适用于 systemd、容器或调试
+  install    安装向导：选择单机版/集群版/多中心，问答式生成配置并初始化
+  setup      浏览器安装向导：打开网页选模式、填参数并完成安装
+  onboard    接入向导：引导把 OpenResty 纳入管理并做连通性自检
+  local-node 把本机登记到节点实例（单机版安装已自动登记，可重复执行）
   version    查看版本
 `, version)
 }
 
 func loadDotEnv() error {
-	file, err := os.Open(".env")
+	// 安装器生成的配置放在安装目录下，通过 ORP_ENV_FILE 指过来；
+	// 未设置时保持读取当前目录 .env 的历史行为。
+	envPath := strings.TrimSpace(os.Getenv("ORP_ENV_FILE"))
+	if envPath == "" {
+		envPath = ".env"
+	}
+	file, err := os.Open(envPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

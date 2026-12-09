@@ -25,7 +25,7 @@ var orpKinds = map[string]bool{
 	"centers": true, "nodes": true, "http-listeners": true,
 	"stream-services": true, "certificates": true, "dns-resolvers": true,
 	"upstream-groups": true, "ip-groups": true, "settings": true,
-	"setting-groups": true,
+	"setting-groups": true, "rate-profiles": true,
 }
 
 type orpDocument map[string]any
@@ -190,6 +190,10 @@ func (s *Server) requirePermission(w http.ResponseWriter, r *http.Request, permi
 		orpFailure(w, http.StatusUnauthorized, "登录状态已失效")
 		return "", false
 	}
+	if !s.validateSession(r) {
+		orpFailure(w, http.StatusUnauthorized, "登录会话已失效")
+		return "", false
+	}
 	roles, err := s.accountRoles(r, user)
 	if err != nil {
 		orpFailure(w, http.StatusUnauthorized, "用户不存在或已禁用")
@@ -336,6 +340,7 @@ func (s *Server) orpList(w http.ResponseWriter, r *http.Request) {
 			centerNames[fmt.Sprint(center["id"])] = toString(center["name"])
 		}
 		certificateNames := map[string]string{}
+		nodeNames := map[string]string{}
 		if kind == "http-listeners" {
 			certificates, err := s.orpLoad(r.Context(), "certificates")
 			if err != nil {
@@ -345,6 +350,14 @@ func (s *Server) orpList(w http.ResponseWriter, r *http.Request) {
 			for _, certificate := range certificates {
 				certificateNames[fmt.Sprint(certificate["id"])] = toString(certificate["name"])
 			}
+			nodes, err := s.orpLoad(r.Context(), "nodes")
+			if err != nil {
+				orpFailure(w, 500, "读取节点失败")
+				return
+			}
+			for _, node := range nodes {
+				nodeNames[fmt.Sprint(node["id"])] = toString(node["name"])
+			}
 		}
 		for _, item := range items {
 			if centerID, hasCenter := item["centerId"]; hasCenter {
@@ -352,6 +365,9 @@ func (s *Server) orpList(w http.ResponseWriter, r *http.Request) {
 			}
 			if kind == "http-listeners" {
 				item["certName"] = certificateNames[fmt.Sprint(item["tlsCertId"])]
+				if nodeID, hasNode := item["nodeId"]; hasNode {
+					item["nodeName"] = nodeNames[fmt.Sprint(nodeID)]
+				}
 				if routes, ok := item["routes"].([]any); ok {
 					item["routeCount"] = len(routes)
 				} else {
@@ -382,7 +398,7 @@ func (s *Server) orpList(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		matched := true
-		for _, field := range []string{"centerId", "status", "roleId", "group", "protocol"} {
+		for _, field := range []string{"centerId", "status", "roleId", "group", "protocol", "nodeId"} {
 			if value := query.Get(field); value != "" && fmt.Sprint(item[field]) != value {
 				matched = false
 				break
@@ -877,6 +893,9 @@ func orpNormalize(kind string, body orpDocument) error {
 	if kind != "http-listeners" {
 		return nil
 	}
+	if err := orpNormalizeListenerAddress(body); err != nil {
+		return err
+	}
 	if body["errorPages"] == nil {
 		body["errorPages"] = map[string]any{}
 	}
@@ -932,6 +951,207 @@ func orpNormalize(kind string, body orpDocument) error {
 	return nil
 }
 
+var orpListenerModes = map[string]bool{"observe": true, "protect": true, "maintenance": true}
+
+// orpNormalizeListenerAddress 统一系统语义字段：挂载前缀、模式、名称与两个开关。
+// 存量文档没有这些字段，保存时按默认值补齐；读取路径不受影响。
+func orpNormalizeListenerAddress(body orpDocument) error {
+	domain := strings.ToLower(strings.TrimSpace(toString(body["domain"])))
+	body["domain"] = domain
+	prefix, err := normalizeMountPrefix(toString(body["mountPrefix"]))
+	if err != nil {
+		return err
+	}
+	body["mountPrefix"] = prefix
+	mode := strings.ToLower(strings.TrimSpace(toString(body["mode"])))
+	if mode == "" {
+		// 缺省保持现有拦截行为，新系统由前端显式选择观察模式。
+		mode = "protect"
+	}
+	if !orpListenerModes[mode] {
+		return errors.New("系统模式只能是 observe、protect 或 maintenance")
+	}
+	body["mode"] = mode
+	if _, exists := body["strictInventory"]; !exists {
+		body["strictInventory"] = false
+	}
+	tlsEnabled := toString(body["tlsCertId"]) != ""
+	if explicit, ok := body["tlsEnabled"].(bool); ok {
+		tlsEnabled = explicit
+	}
+	body["tlsEnabled"] = tlsEnabled
+	if strings.TrimSpace(toString(body["name"])) == "" {
+		if domain != "" {
+			body["name"] = domain
+		} else {
+			port, _ := body["port"].(float64)
+			body["name"] = fmt.Sprintf("port-%d", int64(port))
+		}
+	}
+	return nil
+}
+
+// normalizeMountPrefix 把挂载前缀规范化成小写、以斜杠开头、除根路径外不带尾斜杠的形式。
+func normalizeMountPrefix(raw string) (string, error) {
+	prefix := strings.TrimSpace(raw)
+	if prefix == "" {
+		return "/", nil
+	}
+	if !strings.HasPrefix(prefix, "/") {
+		return "", errors.New("挂载前缀必须以斜杠开头")
+	}
+	prefix = strings.ToLower(prefix)
+	for len(prefix) > 1 && strings.HasSuffix(prefix, "/") {
+		prefix = prefix[:len(prefix)-1]
+	}
+	if char, unsafe := firstUnsafePathChar(prefix); unsafe {
+		return "", fmt.Errorf("挂载前缀包含不允许的字符：%q", char)
+	}
+	return prefix, nil
+}
+
+// firstUnsafePathChar 找出路径中不允许的字符。允许字母、数字与 - . _ ~ /，
+// 使路径既安全也不会破坏 nginx 配置语法。
+func firstUnsafePathChar(path string) (rune, bool) {
+	for _, char := range path {
+		switch {
+		case char >= 'a' && char <= 'z', char >= 'A' && char <= 'Z', char >= '0' && char <= '9':
+		case char == '-', char == '.', char == '_', char == '~', char == '/':
+		default:
+			return char, true
+		}
+	}
+	return 0, false
+}
+
+func safePathCharacters(path string) bool {
+	_, unsafe := firstUnsafePathChar(path)
+	return !unsafe
+}
+
+// orpValidateListenerAddress 判定同一中心内的监听地址是否冲突。
+// 判定维度依次是端口、域名、挂载前缀，并额外要求同端口 TLS 决策一致：
+// 一个端口在 OpenResty 上只能对应一个 listen，缺省 server 也只能有一个。
+func (s *Server) orpValidateListenerAddress(ctx context.Context, id int64, body orpDocument) error {
+	centerID := fmt.Sprint(body["centerId"])
+	port, ok := body["port"].(float64)
+	if !ok {
+		return errors.New("监听端口不能为空")
+	}
+	domain := strings.ToLower(strings.TrimSpace(toString(body["domain"])))
+	prefix := toString(body["mountPrefix"])
+	if prefix == "" {
+		prefix = "/"
+	}
+	tlsEnabled := body["tlsEnabled"] == true
+	certID := toString(body["tlsCertId"])
+	listeners, err := s.orpLoad(ctx, "http-listeners")
+	if err != nil {
+		return err
+	}
+	for _, item := range listeners {
+		if fmt.Sprint(item["id"]) == fmt.Sprint(id) || fmt.Sprint(item["centerId"]) != centerID {
+			continue
+		}
+		otherPort, ok := item["port"].(float64)
+		if !ok || otherPort != port {
+			continue
+		}
+		otherDomain := strings.ToLower(strings.TrimSpace(toString(item["domain"])))
+		otherPrefix := toString(item["mountPrefix"])
+		if otherPrefix == "" {
+			otherPrefix = "/"
+		}
+		if (item["tlsEnabled"] == true) != tlsEnabled {
+			return fmt.Errorf("端口 %d 上已有 TLS 设置不同的系统，同一端口只能使用同一种协议", int64(port))
+		}
+		if domain == "" && prefix == "/" {
+			return fmt.Errorf("端口 %d 上已有其它系统，无域名系统必须给出非根挂载前缀", int64(port))
+		}
+		if domain == "" && otherDomain == "" {
+			if otherPrefix == "/" {
+				return fmt.Errorf("端口 %d 已被一个挂载前缀为根的无域名系统占用", int64(port))
+			}
+			if prefix == otherPrefix {
+				return fmt.Errorf("端口 %d 上已存在挂载前缀为 %s 的无域名系统", int64(port), prefix)
+			}
+			if tlsEnabled && certID != toString(item["tlsCertId"]) {
+				return fmt.Errorf("端口 %d 上多个无域名系统必须共用同一张证书", int64(port))
+			}
+		}
+		if domain != "" && domain == otherDomain && prefix == otherPrefix {
+			return fmt.Errorf("已存在域名 %s、端口 %d、挂载前缀 %s 的系统", domain, int64(port), prefix)
+		}
+	}
+	return nil
+}
+
+// orpValidateRouteInventory 校验路由对 API 名单的引用：条目必须存在且属于同一系统，
+// 同一条目不能被两条路由引用，条目路径必须落在引用它的路由覆盖范围内。
+// strictInventory 打开时，未被任何路由引用的条目由告警升级为阻断。
+func (s *Server) orpValidateRouteInventory(ctx context.Context, listenerID int64, body orpDocument) error {
+	routes, _ := body["routes"].([]any)
+	type reference struct {
+		entryID   int64
+		routePath string
+	}
+	references := make([]reference, 0, len(routes))
+	seen := map[int64]bool{}
+	for _, value := range routes {
+		route, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		idValue, ok := route["inventoryId"].(float64)
+		if !ok || idValue <= 0 {
+			continue
+		}
+		entryID := int64(idValue)
+		if listenerID < 1 {
+			return errors.New("新建系统不能引用已存在的名单条目，请先保存系统再关联名单")
+		}
+		if seen[entryID] {
+			return fmt.Errorf("名单条目 %d 被多条路由重复引用", entryID)
+		}
+		seen[entryID] = true
+		references = append(references, reference{entryID: entryID, routePath: toString(route["path"])})
+	}
+	strict := body["strictInventory"] == true
+	if listenerID < 1 || len(references) == 0 && !strict {
+		return nil
+	}
+	entries, err := s.orpLoadSystemAPIs(ctx, listenerID)
+	if err != nil {
+		return err
+	}
+	byID := make(map[int64]systemAPIRow, len(entries))
+	for _, entry := range entries {
+		byID[entry.ID] = entry
+	}
+	for _, item := range references {
+		entry, ok := byID[item.entryID]
+		if !ok {
+			return fmt.Errorf("名单条目 %d 不存在或不属于该系统", item.entryID)
+		}
+		if !routeCoversEntry(item.routePath, entry.Path, entry.MatchType) {
+			return fmt.Errorf("名单条目 %s %s 不在引用它的路由 %s 覆盖范围内", entry.Method, entry.Path, item.routePath)
+		}
+	}
+	if !strict {
+		return nil
+	}
+	orphans := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !seen[entry.ID] {
+			orphans = append(orphans, entry.Method+" "+entry.Path)
+		}
+	}
+	if len(orphans) > 0 {
+		return fmt.Errorf("还有 %d 条名单条目未配置路由：%s", len(orphans), strings.Join(orphans, "、"))
+	}
+	return nil
+}
+
 func validateAllowedHTTPMethods(value any) error {
 	if value == nil {
 		return nil
@@ -971,17 +1191,46 @@ func (s *Server) orpValidate(ctx context.Context, kind string, id int64, body or
 				return errors.New("错误页面配置无效：请检查状态码、Content-Type 和页面内容")
 			}
 		}
+		// 站点级策略：默认限流与 API 名单（先校验具体条目，提示更准确）。
+		if err := validateListenerPolicies(body); err != nil {
+			return err
+		}
+		if policy, err := listenerGeoPolicy(body); err != nil {
+			return err
+		} else if policy.Enabled && !strings.EqualFold(strings.TrimSpace(s.runtimeValue("system.geoip2_enabled")), "true") {
+			return errors.New("当前环境未启用 geoip2 模块，无法开启地理位置策略")
+		}
+		if raw, ok := body["rateLimit"].(map[string]any); ok && raw["enabled"] == true {
+			if profileID, err := resourceNumber(raw["profileId"]); err == nil && profileID > 0 {
+				var exists int64
+				if err := s.db.QueryRowContext(ctx, "SELECT id FROM orp_resource WHERE kind=? AND id=?", "rate-profiles", profileID).Scan(&exists); err != nil {
+					return errors.New("站点引用的限流档位不存在")
+				}
+			}
+		}
+		// 模式语义：拦截模式必须至少启用一种限制，访问时间格式在此一并校验。
+		if err := validateListenerMode(body); err != nil {
+			return err
+		}
 	}
 	needed := map[string][]string{
 		"centers": {"code", "name"}, "nodes": {"name", "host"},
-		"http-listeners": {"domain"}, "certificates": {"name", "certificate"},
+		"http-listeners": {}, "certificates": {"name", "certificate"},
 		"upstream-groups": {"name"}, "ip-groups": {"name"},
-		"settings": {"key"}, "setting-groups": {"name"},
+		"settings": {"key"}, "setting-groups": {"name"}, "rate-profiles": {"name"},
 		"rbac-users": {"username", "realName"}, "rbac-roles": {"name"},
 	}
 	for _, field := range needed[kind] {
 		if !requiredString(body, field) {
 			return fmt.Errorf("%s 不能为空", field)
+		}
+	}
+	if kind == "rate-profiles" {
+		if _, err := rateLimitValue(body["ratePerSecond"], 1, 100000); err != nil {
+			return errors.New("限流档位的每秒请求数必须是 1 到 100000 的整数")
+		}
+		if _, err := rateLimitValue(body["burst"], 0, 1000000); err != nil {
+			return errors.New("限流档位的突发请求数必须是 0 到 1000000 的整数")
 		}
 	}
 	if kind == "centers" {
@@ -1108,7 +1357,11 @@ func (s *Server) orpValidate(ctx context.Context, kind string, id int64, body or
 					return errors.New("证书格式无效")
 				}
 				parsed, err := x509.ParseCertificate(block.Bytes)
-				if err != nil || parsed.VerifyHostname(toString(body["domain"])) != nil {
+				if err != nil {
+					return errors.New("证书不适用于监听域名")
+				}
+				// 无域名系统没有可校验的主机名，证书退化为端口级证书。
+				if domain := strings.TrimSpace(toString(body["domain"])); domain != "" && parsed.VerifyHostname(domain) != nil {
 					return errors.New("证书不适用于监听域名")
 				}
 				found = true
@@ -1117,6 +1370,14 @@ func (s *Server) orpValidate(ctx context.Context, kind string, id int64, body or
 		}
 		if !found {
 			return errors.New("所选证书不存在")
+		}
+	}
+	if kind == "http-listeners" {
+		if err := s.orpValidateListenerAddress(ctx, id, body); err != nil {
+			return err
+		}
+		if err := s.orpValidateRouteInventory(ctx, id, body); err != nil {
+			return err
 		}
 	}
 	if kind == "http-listeners" || kind == "stream-services" {
@@ -1170,7 +1431,7 @@ func (s *Server) orpValidate(ctx context.Context, kind string, id int64, body or
 			return errors.New("Stream 至少需要一个后端上游组")
 		}
 	}
-	unique := map[string]string{"centers": "code", "nodes": "name", "upstream-groups": "name", "ip-groups": "name", "certificates": "name", "settings": "key", "setting-groups": "name", "rbac-users": "username", "rbac-roles": "name"}
+	unique := map[string]string{"centers": "code", "nodes": "name", "upstream-groups": "name", "ip-groups": "name", "certificates": "name", "settings": "key", "setting-groups": "name", "rbac-users": "username", "rbac-roles": "name", "rate-profiles": "name"}
 	if field := unique[kind]; field != "" {
 		items, err := s.orpLoad(ctx, kind)
 		if err != nil {
@@ -1196,7 +1457,10 @@ func (s *Server) orpValidate(ctx context.Context, kind string, id int64, body or
 			}
 		}
 	}
-	if kind == "http-listeners" || kind == "stream-services" || kind == "dns-resolvers" {
+	// HTTP 监听不再独占端口：同一端口既可以是多个域名系统（按 Host 分流），
+	// 也可以是多个无域名系统（按挂载前缀聚合到一个缺省 server）。
+	// 唯一性、根前缀独占与同端口 TLS 一致性统一由 orpValidateListenerAddress 判定。
+	if kind == "stream-services" || kind == "dns-resolvers" {
 		items, err := s.orpLoad(ctx, kind)
 		if err != nil {
 			return err
@@ -1206,10 +1470,6 @@ func (s *Server) orpValidate(ctx context.Context, kind string, id int64, body or
 				continue
 			}
 			switch kind {
-			case "http-listeners":
-				if fmt.Sprint(item["port"]) == fmt.Sprint(body["port"]) {
-					return errors.New("该中心的 HTTP 监听端口已被占用")
-				}
 			case "stream-services":
 				if fmt.Sprint(item["listenPort"]) == fmt.Sprint(body["listenPort"]) && fmt.Sprint(item["protocol"]) == fmt.Sprint(body["protocol"]) {
 					return errors.New("该中心同协议的 Stream 端口已被占用")

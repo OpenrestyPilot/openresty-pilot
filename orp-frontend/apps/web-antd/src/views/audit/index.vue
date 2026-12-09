@@ -1,7 +1,7 @@
 <script lang="ts" setup>
-import type { AuditLog } from '#/api';
 import type { VbenFormProps } from '#/adapter/form';
 import type { VxeGridProps } from '#/adapter/vxe-table';
+import type { AuditLog } from '#/api';
 
 import { Page, useVbenDrawer } from '@vben/common-ui';
 
@@ -9,47 +9,17 @@ import { Button, Tag } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { listAuditLogsApi } from '#/api';
+import { TONE_TAG } from '#/utils/status';
 
 import AuditDetailDrawer from './detail-drawer.vue';
+import {
+  AUDIT_ACTION_OPTIONS,
+  AUDIT_MODULE_OPTIONS,
+  auditActionMeta,
+  auditModuleText,
+} from './meta';
 
 defineOptions({ name: 'AuditLogManagement' });
-
-const MODULE_TEXT: Record<string, string> = {
-  center: '中心管理',
-  user: '用户管理',
-  dns: 'DNS 解析器',
-  http: 'HTTP 流量',
-  'ip-group': 'IP 组管理',
-  node: '节点实例',
-  publish: '配置下发',
-  role: '角色管理',
-  setting: '系统配置',
-  stream: 'Stream 流量',
-  tls: 'TLS 证书',
-  upstream: '上游服务器组',
-};
-
-const ACTION_COLOR: Record<string, string> = {
-  abort: 'orange',
-  'reset-password': 'gold',
-  advance: 'cyan',
-  assign: 'purple',
-  create: 'green',
-  delete: 'red',
-  offline: 'orange',
-  update: 'blue',
-};
-
-const ACTION_TEXT: Record<string, string> = {
-  abort: '中止',
-  advance: '推进',
-  assign: '分配',
-  create: '新增',
-  delete: '删除',
-  offline: '下线',
-  'reset-password': '重置密码',
-  update: '修改',
-};
 
 const formOptions: VbenFormProps = {
   collapsed: false,
@@ -63,7 +33,7 @@ const formOptions: VbenFormProps = {
         optionFilterProp: 'label',
         options: [
           { label: '全部模块', value: 'all' },
-          ...Object.entries(MODULE_TEXT).map(([value, label]) => ({ label, value })),
+          ...AUDIT_MODULE_OPTIONS,
         ],
         placeholder: '按模块筛选',
       },
@@ -78,7 +48,7 @@ const formOptions: VbenFormProps = {
         optionFilterProp: 'label',
         options: [
           { label: '全部类型', value: 'all' },
-          ...Object.entries(ACTION_TEXT).map(([value, label]) => ({ label, value })),
+          ...AUDIT_ACTION_OPTIONS,
         ],
         placeholder: '按类型筛选',
       },
@@ -100,25 +70,26 @@ const formOptions: VbenFormProps = {
       label: '时间范围',
     },
   ],
+  // 本页即改即查：筛选条件变更即重新查询，不再保留单独的「搜索」按钮。
   submitOnChange: true,
 };
 
 const gridOptions: VxeGridProps<AuditLog> = {
   columns: [
     { title: '序号', type: 'seq', width: 60 },
-    { field: 'createdAt', title: '操作时间', width: 170 },
-    { field: 'operator', title: '操作人', width: 110 },
+    { field: 'createdAt', minWidth: 170, title: '操作时间' },
+    { field: 'operator', minWidth: 110, title: '操作人' },
     {
       field: 'module',
       slots: { default: 'module' },
       title: '变更模块',
-      width: 120,
+      minWidth: 120,
     },
     {
       field: 'action',
       slots: { default: 'action' },
       title: '操作类型',
-      width: 90,
+      minWidth: 100,
     },
     { field: 'target', minWidth: 180, showOverflow: true, title: '目标资源' },
     { field: 'detail', minWidth: 260, showOverflow: true, title: '变更详情' },
@@ -168,17 +139,12 @@ function onDetail(row: AuditLog) {
     title="审计日志"
   >
     <Grid table-title="审计记录">
-      <template #toolbar-tools>
-        <span class="text-xs text-gray-400">
-          今日新增审计记录自动滚动展示，支持按模块 / 操作人 / 时间范围检索
-        </span>
-      </template>
       <template #module="{ row }">
-        <Tag color="geekblue">{{ MODULE_TEXT[row.module] ?? row.module }}</Tag>
+        <Tag>{{ auditModuleText(row.module) }}</Tag>
       </template>
       <template #action="{ row }">
-        <Tag :color="ACTION_COLOR[row.action]">
-          {{ ACTION_TEXT[row.action] ?? row.action }}
+        <Tag :color="TONE_TAG[auditActionMeta(row.action).tone]">
+          {{ auditActionMeta(row.action).label }}
         </Tag>
       </template>
       <template #actionBtn="{ row }">

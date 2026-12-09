@@ -634,6 +634,7 @@ func (s *Server) orpTLSAlertsCheck(w http.ResponseWriter, r *http.Request) {
 
 func StartTLSExpiryAlertScheduler(ctx context.Context, database *sql.DB) {
 	go func() {
+		defer recoverGoroutine("tls-expiry-alert-scheduler")
 		ticker := time.NewTicker(tlsAlertSweepInterval)
 		defer ticker.Stop()
 		for {

@@ -11,17 +11,18 @@ import { computed, reactive, ref, watch } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
+import { PlusOutlined } from '@ant-design/icons-vue';
 import {
+  Alert,
   AutoComplete,
   Button,
+  Empty,
   Input,
   InputNumber,
   message,
-  Popconfirm,
   RadioGroup,
   Select,
   Switch,
-  Tag,
   Tooltip,
 } from 'ant-design-vue';
 
@@ -33,10 +34,14 @@ import {
   updateStreamServiceApi,
 } from '#/api';
 import { useDirtyGuard } from '#/composables/use-dirty-guard';
+import { useViewMode } from '#/composables/use-view-mode';
+import { confirmRemoval } from '#/utils/ui';
 
 defineOptions({ name: 'StreamFormModal' });
 
 const emit = defineEmits<{ success: [] }>();
+
+const { isExpert } = useViewMode();
 
 const isEdit = ref(false);
 const editId = ref(0);
@@ -220,7 +225,13 @@ function addDirective() {
 }
 
 function removeDirective(index: number) {
-  editDirectives.value.splice(index, 1);
+  confirmRemoval({
+    detail: '删除后该指令不再随配置下发',
+    label: `第 ${index + 1} 条 server 块指令`,
+    onOk: () => {
+      editDirectives.value.splice(index, 1);
+    },
+  });
 }
 
 function filterOption(input: string, option: { label: string }) {
@@ -390,7 +401,18 @@ function addRow() {
 }
 
 function removeRow(index: number) {
-  backendRows.value.splice(index, 1);
+  const row = backendRows.value[index];
+  if (!row) return;
+  const target = row.upstream
+    ? `后端「${row.upstream}:${row.port ?? ''}」`
+    : `第 ${index + 1} 个后端`;
+  confirmRemoval({
+    detail: '移除后该后端不再参与此监听的转发',
+    label: target,
+    onOk: () => {
+      backendRows.value.splice(index, 1);
+    },
+  });
 }
 
 async function onSubmit(values: Record<string, any>) {
@@ -466,13 +488,17 @@ async function onSubmit(values: Record<string, any>) {
 <template>
   <Modal class="w-[680px]">
     <Form />
-    <div class="mt-2">
+
+    <div class="mt-4 px-1">
       <div class="mb-2 flex items-center justify-between">
         <span class="text-sm font-medium">后端上游组与目标端口</span>
-        <Button size="small" @click="addRow">添加后端</Button>
+        <Button size="small" @click="addRow">
+          <template #icon><PlusOutlined /></template>
+          添加后端
+        </Button>
       </div>
-      <div class="mb-2 text-xs text-gray-500">
-        发布时会展开所选组的节点，并以此处端口作为目标端口。多组组合采用轮询；组内若配置其他负载策略或原生指令，预检会拒绝。
+      <div class="mb-2 text-xs text-muted-foreground">
+        发布时按所选组展开节点，以此处端口为目标端口；多组按轮询分发，组内其他负载策略或原生指令会被预检拒绝。
       </div>
       <div
         v-for="(row, index) in backendRows"
@@ -491,47 +517,58 @@ async function onSubmit(values: Record<string, any>) {
           v-model:value="row.port"
           :max="65_535"
           :min="1"
-          class="w-32"
+          class="w-24"
           placeholder="端口"
           :precision="0"
         />
-        <Popconfirm title="确认移除该后端？" @confirm="removeRow(index)">
-          <Button danger size="small" type="link">移除</Button>
-        </Popconfirm>
+        <Button danger size="small" type="link" @click="removeRow(index)">移除</Button>
       </div>
-      <div v-if="upstreamOptions.length === 0" class="text-xs text-orange-500">
-        当前尚未录入任何 Upstream 组，请先前往「上游服务器组」模块创建。
-      </div>
+      <Empty
+        v-if="backendRows.length === 0"
+        :image="Empty.PRESENTED_IMAGE_SIMPLE"
+        class="orp-empty"
+        description="暂无后端，点击「添加后端」添加"
+      />
+      <Alert
+        v-if="upstreamOptions.length === 0"
+        class="mt-2"
+        message="当前尚未录入任何 Upstream 组，需先在「上游服务器组」模块创建"
+        show-icon
+        type="warning"
+      />
     </div>
 
-    <!-- Server 块指令（stream server {} 上下文） -->
-    <div class="mt-2 px-1">
+    <!-- Server 块指令（stream server {} 上下文）：只有专家视图开放 -->
+    <div v-if="isExpert" class="mt-4 px-1">
       <div class="mb-2 flex items-center justify-between">
         <Tooltip
           title="stream server {} 块内指令（如 proxy_connect_timeout、proxy_timeout），仅对当前监听服务生效。listen 与 proxy_pass 已由上方表单托管，此处无需重复配置。"
         >
           <span class="text-sm font-medium">Server 块指令</span>
         </Tooltip>
-        <Button size="small" type="dashed" @click="addDirective">+ 添加指令</Button>
+        <Button size="small" type="dashed" @click="addDirective">
+          <template #icon><PlusOutlined /></template>
+          添加指令
+        </Button>
       </div>
       <div class="max-h-60 space-y-2 overflow-y-auto pr-1">
         <div
           v-for="(directive, index) in editDirectives"
           :key="index"
-          class="flex flex-wrap items-center gap-2 rounded border border-gray-200 bg-gray-50 p-2 dark:border-gray-700 dark:bg-gray-800"
+          class="flex flex-wrap items-center gap-2 rounded border border-border bg-muted p-2"
         >
-          <Tag class="shrink-0" color="blue">#{{ index + 1 }}</Tag>
+          <span class="orp-mono shrink-0 text-xs text-muted-foreground">第 {{ index + 1 }} 条</span>
           <AutoComplete
             v-model:value="directive.name"
             :filter-option="filterOption"
             :options="STREAM_SERVER_DIRECTIVE_OPTIONS"
-            class="!w-60"
+            class="w-60"
             placeholder="指令名，如 proxy_connect_timeout"
             size="small"
           />
           <Input
             v-model:value="directive.value"
-            class="!w-56"
+            class="w-56"
             placeholder="取值，如 5s / 600s / on"
             size="small"
           />
@@ -539,36 +576,33 @@ async function onSubmit(values: Record<string, any>) {
             删除
           </Button>
         </div>
-        <div
+        <Empty
           v-if="editDirectives.length === 0"
-          class="py-4 text-center text-xs text-gray-400"
-        >
-          暂无 Server 块指令，点击「+ 添加指令」开始配置
-        </div>
+          :image="Empty.PRESENTED_IMAGE_SIMPLE"
+          class="orp-empty"
+          description="暂无 server 块指令"
+        />
       </div>
     </div>
 
     <!-- IP 访问控制策略（stream server {} 块级 allow/deny） -->
-    <div class="mt-2 px-1">
+    <div class="mt-4 px-1">
       <div class="mb-2 flex items-center justify-between">
         <Tooltip
-          title="stream server {} 块级 IP 访问控制（allow/deny 指令组，作用于四层 TCP/UDP 代理会话）。优先模式决定生成顺序：白名单优先 = allow 规则在前，命中白名单直接放行；黑名单优先 = deny 规则在前，命中黑名单直接拒绝。关闭时不生成任何 allow/deny 指令。"
+          title="server 块级 allow/deny 访问控制，作用于四层 TCP/UDP 会话；优先模式决定先匹配白名单还是黑名单，关闭时不生成该指令组。"
         >
           <span class="text-sm font-medium">IP 访问控制策略</span>
         </Tooltip>
-        <div class="flex items-center gap-2">
-          <span class="text-xs text-gray-500">启用</span>
-          <Switch
-            v-model:checked="ipPolicy.enabled"
-            checked-children="开"
-            size="small"
-            un-checked-children="关"
-          />
-        </div>
+        <Switch
+          v-model:checked="ipPolicy.enabled"
+          checked-children="开"
+          size="small"
+          un-checked-children="关"
+        />
       </div>
       <template v-if="ipPolicy.enabled">
         <div class="mb-2 flex flex-wrap items-center gap-2">
-          <span class="w-24 shrink-0 text-xs text-gray-500">优先模式</span>
+          <span class="w-24 shrink-0 text-xs text-muted-foreground">优先模式</span>
           <RadioGroup
             v-model:value="ipPolicy.priority"
             :options="IP_PRIORITY_OPTIONS"
@@ -577,13 +611,12 @@ async function onSubmit(values: Record<string, any>) {
           />
         </div>
         <div class="mb-2 flex items-center gap-2">
-          <span class="w-24 shrink-0 text-xs text-gray-500">白名单 allow</span>
+          <span class="w-24 shrink-0 text-xs text-muted-foreground">白名单 allow</span>
           <Select
             v-model:value="ipPolicy.allowList"
-            :open="false"
             class="min-w-0 flex-1"
             mode="tags"
-            placeholder="输入 IP 或 CIDR 网段后回车，如 192.168.1.10 / 10.0.0.0/8"
+            placeholder="例如：192.168.1.10 / 10.0.0.0/8"
             size="small"
           />
           <Select
@@ -599,13 +632,12 @@ async function onSubmit(values: Record<string, any>) {
           />
         </div>
         <div class="flex items-center gap-2">
-          <span class="w-24 shrink-0 text-xs text-gray-500">黑名单 deny</span>
+          <span class="w-24 shrink-0 text-xs text-muted-foreground">黑名单 deny</span>
           <Select
             v-model:value="ipPolicy.denyList"
-            :open="false"
             class="min-w-0 flex-1"
             mode="tags"
-            placeholder="输入 IP 或 CIDR 网段后回车，如 172.16.0.0/16 / 192.168.2.100"
+            placeholder="例如：172.16.0.0/16 / 192.168.2.100"
             size="small"
           />
           <Select
@@ -621,8 +653,11 @@ async function onSubmit(values: Record<string, any>) {
           />
         </div>
       </template>
-      <div v-else class="py-1 text-center text-xs text-gray-400">
-        未启用（不生成 allow / deny 指令）
+      <div
+        v-else
+        class="py-6 text-center text-xs text-muted-foreground"
+      >
+        策略未启用，不生成 allow / deny 指令
       </div>
     </div>
   </Modal>

@@ -7,8 +7,15 @@ import { startProgress, stopProgress } from '@vben/utils';
 
 import { accessRoutes, coreRouteNames } from '#/router/routes';
 import { useAuthStore } from '#/store';
+import {
+  getResolvedHomePath,
+  resolveInstallationMode,
+  resolveLandingPath,
+  setResolvedHomePath,
+} from '#/utils/home-path';
+import { resolveLoginRedirect } from '#/utils/redirect';
 
-import { generateAccess } from './access';
+import { generateAccess, isPathHiddenByDeployMode } from './access';
 
 /**
  * 通用守卫配置
@@ -53,11 +60,10 @@ function setupAccessGuard(router: Router) {
     // 基本路由，这些路由不需要进入权限拦截
     if (coreRouteNames.includes(to.name as string)) {
       if (to.path === LOGIN_PATH && accessStore.accessToken) {
-        return decodeURIComponent(
-          (to.query?.redirect as string) ||
-            userStore.userInfo?.homePath ||
-            preferences.app.defaultHomePath,
-        );
+        return resolveLoginRedirect(to.query?.redirect, {
+          fallback: userStore.userInfo?.homePath || preferences.app.defaultHomePath,
+          loginPath: LOGIN_PATH,
+        });
       }
       return true;
     }
@@ -77,7 +83,7 @@ function setupAccessGuard(router: Router) {
           query:
             to.fullPath === preferences.app.defaultHomePath
               ? {}
-              : { redirect: encodeURIComponent(to.fullPath) },
+              : { redirect: to.fullPath },
           // 携带当前跳转的页面，登录后重新跳转该页面
           replace: true,
         };
@@ -87,6 +93,18 @@ function setupAccessGuard(router: Router) {
 
     // 是否已经生成过动态路由
     if (accessStore.isAccessChecked) {
+      // 单机版裁掉了「中心管理」，旧书签、旧首页或 logo 跳转仍可能指到 /centers；
+      // 这类被模式裁掉的入口直接送回真实首页，不要停在 404。
+      if (to.name === 'FallbackNotFound') {
+        const mode = await resolveInstallationMode();
+        const homePath = getResolvedHomePath();
+        if (
+          to.path !== homePath &&
+          isPathHiddenByDeployMode(to.path, mode)
+        ) {
+          return { path: homePath, replace: true };
+        }
+      }
       return true;
     }
 
@@ -107,13 +125,27 @@ function setupAccessGuard(router: Router) {
     accessStore.setAccessMenus(accessibleMenus);
     accessStore.setAccessRoutes(accessibleRoutes);
     accessStore.setIsAccessChecked(true);
-    const redirectPath = (from.query.redirect ??
-      (to.path === preferences.app.defaultHomePath
-        ? userInfo.homePath || preferences.app.defaultHomePath
-        : to.fullPath)) as string;
+
+    // 首页落点按部署模式解析：单机版没有「中心管理」，落到 /dashboard，
+    // 否则会跳到一个已被裁掉的路由、直接显示 404。
+    const mode = await resolveInstallationMode();
+    const landingPath = resolveLandingPath(mode, accessibleMenus);
+    setResolvedHomePath(landingPath);
+
+    const isLandingEntry =
+      to.path === preferences.app.defaultHomePath ||
+      (to.name === 'FallbackNotFound' &&
+        isPathHiddenByDeployMode(to.path, mode));
+    const redirectPath = resolveLoginRedirect(
+      from.query.redirect ?? (isLandingEntry ? landingPath : to.fullPath),
+      {
+        fallback: landingPath,
+        loginPath: LOGIN_PATH,
+      },
+    );
 
     return {
-      ...router.resolve(decodeURIComponent(redirectPath)),
+      ...router.resolve(redirectPath),
       replace: true,
     };
   });

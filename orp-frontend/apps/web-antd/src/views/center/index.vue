@@ -6,10 +6,11 @@ import { onMounted, ref, watch } from 'vue';
 
 import { Page, useVbenModal } from '@vben/common-ui';
 
-import { Modal as AntModal, Button, Card, Empty, Input, Pagination, Radio, Spin, Tooltip } from 'ant-design-vue';
+import { Button, Card, Empty, Input, Pagination, Radio, Spin } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
 import { deleteCenterApi, listCentersApi } from '#/api';
+import { confirmRemoval, EMPTY_VALUE } from '#/utils/ui';
 
 import CenterFormModal from './form-modal.vue';
 
@@ -88,7 +89,7 @@ const gridOptions: VxeGridProps<Center> = {
       title: '架构层级',
       titleHelp: {
         content:
-          '架构层级体系：蓝真相源＝控制面权威元数据（唯一事实来源）；真动态＝Lua 运行时热生效；半动态＝Reload 平滑重载；静态层＝需重启节点生效。',
+          '架构层级：配置真相源＝控制面权威元数据（唯一事实来源）；真动态＝Lua 运行时热生效；半动态＝Reload 平滑重载；静态层＝需重启节点生效。',
       },
       width: 140,
       slots: { default: 'layer' },
@@ -139,20 +140,20 @@ function onEdit(row: Center) {
 }
 
 function onDelete(row: Center) {
-  AntModal.confirm({
-    content: `删除后不可恢复，且要求中心下无任何关联资源。`,
-    okButtonProps: { danger: true },
-    okText: '确认删除',
+  confirmRemoval({
+    detail: '删除后不可恢复，且要求中心下无任何关联资源',
+    label: `中心「${row.name}」`,
     onOk: async () => {
-      try {
-        await deleteCenterApi(row.id);
-        refresh();
-      } catch {
-        // 错误提示由请求拦截器统一处理
-      }
+      await deleteCenterApi(row.id);
+      refresh();
     },
-    title: `确认删除中心「${row.name}」？`,
   });
+}
+
+/** 架构层级由接口返回时原样展示，缺失统一空值。 */
+function layerText(row: Center) {
+  const layer = (row as Center & { layer?: string }).layer;
+  return layer || EMPTY_VALUE;
 }
 </script>
 
@@ -163,13 +164,13 @@ function onDelete(row: Center) {
     title="中心管理"
   >
     <div class="flex h-full min-h-0 flex-col gap-4">
-      <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+      <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2">
-          <Input v-model:value="searchKeyword" allow-clear placeholder="搜索中心名称或标识码" style="width: 240px" @press-enter="onSearch" />
+          <Input v-model:value="searchKeyword" allow-clear class="w-60" placeholder="按中心名称或标识码筛选" @press-enter="onSearch" />
           <Button type="primary" @click="onSearch">搜索</Button>
           <Button @click="onReset">重置</Button>
         </div>
-        <div class="flex items-center justify-end gap-3">
+        <div class="flex flex-wrap items-center gap-3">
           <Button @click="refresh">刷新</Button>
           <Radio.Group v-model:value="viewMode" button-style="solid" aria-label="中心展示方式">
             <Radio.Button value="card">卡片视图</Radio.Button>
@@ -185,14 +186,14 @@ function onDelete(row: Center) {
               <template #title>
                 <div class="flex min-w-0 items-center gap-2">
                   <span class="truncate" :title="center.name">{{ center.name }}</span>
-                  <span class="shrink-0 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-normal text-blue-600 dark:border-blue-800 dark:bg-blue-950 dark:text-blue-300">配置真相源</span>
+                  <span class="shrink-0 rounded border border-border px-2 py-0.5 text-xs font-normal text-muted-foreground">配置真相源</span>
                 </div>
               </template>
               <div class="space-y-3 text-sm">
-                <div class="flex justify-between gap-3"><span class="shrink-0 text-gray-500">标识码</span><span class="break-all text-right font-medium">{{ center.code }}</span></div>
-                <div class="flex justify-between gap-3"><span class="shrink-0 text-gray-500">备注描述</span><span class="line-clamp-2 text-right" :title="center.description">{{ center.description || '暂无备注' }}</span></div>
-                <div class="flex justify-between gap-3"><span class="shrink-0 text-gray-500">创建时间</span><span class="text-right">{{ center.createdAt || '-' }}</span></div>
-                <div class="flex justify-between gap-3"><span class="shrink-0 text-gray-500">更新时间</span><span class="text-right">{{ center.updatedAt || '-' }}</span></div>
+                <div class="flex justify-between gap-3"><span class="shrink-0 text-muted-foreground">标识码</span><span class="orp-mono break-all text-right font-medium">{{ center.code }}</span></div>
+                <div class="flex justify-between gap-3"><span class="shrink-0 text-muted-foreground">备注描述</span><span class="line-clamp-2 text-right" :title="center.description">{{ center.description || EMPTY_VALUE }}</span></div>
+                <div class="flex justify-between gap-3"><span class="shrink-0 text-muted-foreground">创建时间</span><span class="orp-mono text-right">{{ center.createdAt || EMPTY_VALUE }}</span></div>
+                <div class="flex justify-between gap-3"><span class="shrink-0 text-muted-foreground">更新时间</span><span class="orp-mono text-right">{{ center.updatedAt || EMPTY_VALUE }}</span></div>
                 <div v-access:code="'orp:config:write'" class="flex justify-end gap-1 border-t pt-2">
                   <Button type="link" @click="onEdit(center)">编辑</Button>
                   <Button danger type="link" @click="onDelete(center)">删除</Button>
@@ -200,24 +201,20 @@ function onDelete(row: Center) {
               </div>
             </Card>
           </div>
-          <Empty v-else-if="!cardLoading" description="暂无中心" class="mt-16" />
+          <Empty
+            v-else-if="!cardLoading"
+            :image="Empty.PRESENTED_IMAGE_SIMPLE"
+            class="orp-empty"
+            description="暂无中心"
+          />
         </Spin>
         <div v-if="cardTotal > 0" class="flex justify-end">
           <Pagination :current="cardPage" :page-size="cardPageSize" :total="cardTotal" show-size-changer :show-total="(total: number) => `共 ${total} 条`" @change="onCardPageChange" />
         </div>
       </div>
       <Grid v-else table-title="中心列表" class="min-h-0 flex-1">
-      <template #layer>
-        <Tooltip
-          title="配置真相源：中心与全量资源元数据的唯一权威数据源（Single Source of Truth），所有配置变更以此为准，避免配置漂移。"
-        >
-          <span
-            class="inline-flex cursor-help items-center gap-1 text-xs text-blue-600 bg-blue-50 px-2 py-0.5 rounded border border-blue-200"
-          >
-            <span class="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
-            配置真相源
-          </span>
-        </Tooltip>
+      <template #layer="{ row }">
+        <span class="text-muted-foreground">{{ layerText(row) }}</span>
       </template>
       <template #action="{ row }">
         <Button v-access:code="'orp:config:write'" size="small" type="link" @click="onEdit(row)">编辑</Button>

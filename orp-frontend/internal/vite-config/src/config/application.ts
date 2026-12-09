@@ -6,7 +6,6 @@ import path, { relative } from 'node:path';
 
 import { findMonorepoRoot } from '@vben/node-utils';
 
-import { NodePackageImporter } from 'sass-embedded';
 import { defineConfig, loadEnv, mergeConfig } from 'vite';
 
 import { defaultImportmapOptions, getDefaultPwaOptions } from '../options';
@@ -113,7 +112,7 @@ function createCssOptions(injectGlobalScss = true): CSSOptions {
               return content;
             },
             // api: 'modern',
-            importers: [new NodePackageImporter()],
+            // 当前 sass 版本的 NodePackageImporter 不满足编译器的 importer 校验，且仓库内没有 pkg: 导入，故不注入 importer。
           },
         }
       : {},

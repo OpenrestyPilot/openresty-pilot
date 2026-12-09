@@ -9,6 +9,7 @@ import {
   AutoComplete,
   Button,
   Divider,
+  Empty,
   Input,
   message,
   Tag,
@@ -344,22 +345,20 @@ const [Modal, modalApi] = useVbenModal({
 
 <template>
   <Modal class="w-[680px]">
-    <div
-      class="mb-3 rounded border border-gray-200 bg-gray-50 p-3 text-xs leading-5 text-gray-500 dark:border-gray-700 dark:bg-gray-800"
-    >
-      维护 nginx.conf 中 http {} 上下文内、server 块外的全局指令（如 sendfile、gzip、keepalive_timeout）。指令随配置版本下发至各中心节点，半动态 Reload 生效。
+    <div class="mb-4 rounded-md border border-border bg-muted p-3 text-xs leading-5 text-muted-foreground">
+      维护 nginx.conf 中 http {} 上下文内、server 块外的全局指令（如 sendfile、gzip、keepalive_timeout）。指令随配置版本下发至各中心节点，半动态 Reload 生效
     </div>
     <div class="mb-2 flex items-center justify-between">
       <span class="text-sm font-medium">指令列表（{{ editDirectives.length }} 项）</span>
-      <Button size="small" type="dashed" @click="addDirective">+ 添加指令</Button>
+      <Button size="small" type="dashed" @click="addDirective">添加指令</Button>
     </div>
     <div class="max-h-96 space-y-2 overflow-y-auto pr-1">
       <div
         v-for="(directive, index) in editDirectives"
         :key="index"
-        class="flex flex-wrap items-center gap-2 rounded border border-gray-200 bg-gray-50 p-2 dark:border-gray-700 dark:bg-gray-800"
+        class="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted p-2"
       >
-        <Tag class="shrink-0" color="blue">#{{ index + 1 }}</Tag>
+        <span class="orp-mono w-5 shrink-0 text-xs text-muted-foreground">{{ index + 1 }}</span>
         <AutoComplete
           v-model:value="directive.name"
           :filter-option="filterOption"
@@ -378,19 +377,19 @@ const [Modal, modalApi] = useVbenModal({
           删除
         </Button>
       </div>
-      <div
+      <Empty
         v-if="editDirectives.length === 0"
-        class="py-4 text-center text-xs text-gray-400"
-      >
-        暂无指令，点击「+ 添加指令」开始配置
-      </div>
+        :image="Empty.PRESENTED_IMAGE_SIMPLE"
+        class="orp-empty"
+        description="暂无指令"
+      />
     </div>
 
     <Divider class="!my-4">
-      <span class="text-xs text-gray-400">log_format 日志格式</span>
+      <span class="text-xs text-muted-foreground">log_format 日志格式</span>
     </Divider>
 
-    <div class="rounded border border-gray-200 p-3 dark:border-gray-700">
+    <div class="rounded-md border border-border p-4">
       <div class="mb-2 flex items-center justify-between">
         <Tooltip
           title="http {} 上下文的 log_format 定义，供 server 块 access_log 引用。支持 http 变量：$remote_addr、$request、$status、$body_bytes_sent、$request_time 等。"
@@ -415,41 +414,44 @@ const [Modal, modalApi] = useVbenModal({
         <Input.TextArea
           v-model:value="logFormatValue"
           :rows="3"
-          placeholder='$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_user_agent" $request_time'
+          placeholder="$remote_addr - $remote_user [$time_local] &quot;$request&quot; $status $body_bytes_sent &quot;$http_user_agent&quot; $request_time"
         />
         <div class="flex flex-wrap gap-1">
           <Tag
             v-for="v in LOG_VARIABLES"
             :key="v"
-            class="cursor-pointer select-none"
-            color="geekblue"
+            class="cursor-pointer select-none transition-colors hover:bg-accent"
             @click="logFormatValue = `${logFormatValue} ${v}`.trim()"
           >
             {{ v }}
           </Tag>
         </div>
-        <div class="text-xs text-gray-400">
-          点击变量名可快速插入；配置后按「保存日志格式」即时生效。
+        <div class="text-xs text-muted-foreground">
+          点变量名插入到格式串，保存后即时生效
         </div>
       </div>
     </div>
 
     <Divider class="!my-4">
-      <span class="text-xs text-gray-400">HTTP 块默认错误页面</span>
+      <span class="text-xs text-muted-foreground">HTTP 块默认错误页面</span>
     </Divider>
-    <div class="rounded border border-gray-200 p-3 dark:border-gray-700">
+    <div class="rounded-md border border-border p-4">
       <div class="mb-2 flex flex-wrap gap-1">
         <Tag
           v-for="key in Object.keys(errorPages).sort()"
           :key="key"
-          class="cursor-pointer"
-          :color="activeErrorKey === key ? 'blue' : 'default'"
+          class="cursor-pointer transition-colors"
+          :class="
+            activeErrorKey === key
+              ? 'border-primary bg-muted text-foreground'
+              : 'hover:bg-accent'
+          "
           @click="selectErrorPage(key)"
         >
           {{ key }}
         </Tag>
-        <span v-if="Object.keys(errorPages).length === 0" class="text-xs text-gray-400">
-          当前没有默认错误页；可在下方新增，未覆盖状态继续使用 OpenResty 默认行为。
+        <span v-if="Object.keys(errorPages).length === 0" class="text-xs text-muted-foreground">
+          暂无默认错误页，未覆盖状态继续使用 OpenResty 默认行为
         </span>
       </div>
       <div class="grid grid-cols-2 gap-2">

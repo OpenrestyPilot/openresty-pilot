@@ -31,6 +31,6 @@
 
 ## 公网验证路径实时链路（2026-10-19）
 
-在 `8.137.113.9` 为精确路径 `/__orp/public-ip-check` 增加 JSON access log，日志写入 `/opt/orp-public/runtime/gateway/log/orp-http-1.access.log`；该目录挂载给 OpenResty 网关及独立 `orp-public-filebeat` 容器。Filebeat 以节点 ID `23`、名称 `public-ip-validation-8-137-113-9` 将事件发往本机 Redpanda topic `orp-access-logs`，控制面 consumer group `orp-control-plane-v1` 入库到 `orp_log_event`。未改变 18443/18444 监听端口。
+在 `198.51.100.10` 为精确路径 `/__orp/public-ip-check` 增加 JSON access log，日志写入 `/opt/orp-public/runtime/gateway/log/orp-http-1.access.log`；该目录挂载给 OpenResty 网关及独立 `orp-public-filebeat` 容器。Filebeat 以节点 ID `23`、名称 `public-ip-validation-198-51-100-10` 将事件发往本机 Redpanda topic `orp-access-logs`，控制面 consumer group `orp-control-plane-v1` 入库到 `orp_log_event`。未改变 18443/18444 监听端口。
 
 验收时请求返回 HTTP 200，网关日志新增一行，数据库该 URI 的记录数从 4 增至 5；Consumer Group lag 为 0。公开大屏 SSE `/api/public/screens/events` 连续推送的新快照显示 `totalRequests=1`、`geography.state=ready`、`points=1`、`unknownRequests=0`，快照时间约每 5–6 秒更新一次。目标 OpenResty `nginx -t` 通过，Filebeat 容器持续运行且未发现 error/fatal 日志。此结果只覆盖专用公网 IP 验证路径，不表示网关其他请求或完整生产日志运维验收已完成。

@@ -1,18 +1,20 @@
 # Go 控制面后端功能盘点
 
-更新日期：2026-10-21。
+更新日期：2026-10-22。
+
+> 2026-10-22 追加：公网节点 `198.51.100.11` 的候选验证现状见下方“2026-10-22 公网 Agent 校验尝试”。
 
 ## 结论
 
-本地 Compose 演示闭环已覆盖资源管理、认证/RBAC、配置渲染与校验、三节点分批发布、回滚、观测、日志和审计；异步候选及策略管理界面、受限 Agent Canary/历史回滚/人工恢复接口和完整成功响应 schema 已接入。2026-10-18 在独立服务器部署非 root Agent 节点，验证了远端候选 `nginx -t`、批次发布和中央历史回滚；该次为单目标验证，没有覆盖多节点 Canary 观察门槛或重启恢复。随后在 `8.137.113.9` 部署公网 IP 验收服务，通过现有 18443 TLS 网关完成真实外部请求，确认节点收到网关转发的公网客户端 IP，City MMDB 可解析国家、城市和坐标。2026-10-19 复核验证专用公网 IP 路径：GET 返回 200，公开大屏 SSE 的 GeoIP 状态为 ready 且含定位点，快照按秒推进。这为该专用路由建立了日志到大屏 SSE 的端到端证据；实时日志 SSE、多业务路由覆盖、积压/故障恢复与容量仍未完成。2026-10-21 在 `104.223.120.245` 新部署固定非 root OpenResty/Agent profile，控制面收到该节点心跳并显示在线；该节点与 `192.168.100.6` 形成两个当前在线的 Agent 节点，但尚未执行跨节点 Canary、批次发布或故障恢复验收。配置比对已分开展示审计操作数、发布后的资源净差异数和渲染文本增删行数。旧系统数据迁移不属于本项目发布完成条件：项目尚未正式发布，既有导入代码仅作为可选兼容路径保留，不要求为历史旧库补齐映射。当前主要未闭环项是 root-master/helper 与其他拓扑支持、多节点 Canary 观察门槛、Agent/控制面重启恢复、独立部署的 Filebeat→Kafka→MySQL→GeoIP/API/SSE 日志链路、生产 Kafka 运维和全量运行时 OpenAPI 契约验收。2026-10-18 本地 OpenAPI 静态检查与服务可用性检查通过；独立公网部署已在 TCP 18443/18444 完成外部连通、控制台健康、大屏页面和登录配置脱敏检查。该部署验证基础安装和节点在线，不代表已完成生产级安全、容量、高可用或真实业务验收。
+本地 Compose 演示闭环已覆盖资源管理、认证/RBAC、配置渲染与校验、三节点分批发布、回滚、观测、日志和审计；异步候选及策略管理界面、受限 Agent Canary/历史回滚/人工恢复接口和完整成功响应 schema 已接入。2026-10-18 在独立服务器部署非 root Agent 节点，验证了远端候选 `nginx -t`、批次发布和中央历史回滚；该次为单目标验证，没有覆盖多节点 Canary 观察门槛或重启恢复。随后在 `198.51.100.10` 部署公网 IP 验收服务，通过现有 18443 TLS 网关完成真实外部请求，确认节点收到网关转发的公网客户端 IP，City MMDB 可解析国家、城市和坐标。2026-10-19 复核验证专用公网 IP 路径：GET 返回 200，公开大屏 SSE 的 GeoIP 状态为 ready 且含定位点，快照按秒推进。这为该专用路由建立了日志到大屏 SSE 的端到端证据；实时日志 SSE、多业务路由覆盖、积压/故障恢复与容量仍未完成。2026-10-21 在 `198.51.100.11` 新部署固定非 root OpenResty/Agent profile，控制面收到该节点心跳并显示在线；该节点与 `192.0.2.10` 形成两个当前在线的 Agent 节点，但尚未执行跨节点 Canary、批次发布或故障恢复验收。配置比对已分开展示审计操作数、发布后的资源净差异数和渲染文本增删行数。旧系统数据迁移不属于本项目发布完成条件：项目尚未正式发布，既有导入代码仅作为可选兼容路径保留，不要求为历史旧库补齐映射。当前主要未闭环项是 root-master/helper 与其他拓扑支持、多节点 Canary 观察门槛、Agent/控制面重启恢复、独立部署的 Filebeat→Kafka→MySQL→GeoIP/API/SSE 日志链路、生产 Kafka 运维和全量运行时 OpenAPI 契约验收。2026-10-18 本地 OpenAPI 静态检查与服务可用性检查通过；独立公网部署已在 TCP 18443/18444 完成外部连通、控制台健康、大屏页面和登录配置脱敏检查。该部署验证基础安装和节点在线，不代表已完成生产级安全、容量、高可用或真实业务验收。
 
 ## 2026-10-19 两台服务器复核
 
-- `192.168.100.6` 上的 Agent 节点 21 使用固定 `/etc/openresty/generated` 非 root 发布 profile，容器正常运行；本机回环 `18080/__orp/release` 返回当前活动版本 UUID。
-- `8.137.113.9` 上的 Agent 节点 23 已通过节点 Token 连入控制面。修复了一个错误地重复启动 OpenResty、因回环端口冲突反复重启的容器：停止该故障容器后，以 UID 10001 单独启动 Agent 进程，不增加监听端口。原公网网关继续监听 18443/18444，节点服务继续监听回环 18085。
+- `192.0.2.10` 上的 Agent 节点 21 使用固定 `/etc/openresty/generated` 非 root 发布 profile，容器正常运行；本机回环 `18080/__orp/release` 返回当前活动版本 UUID。
+- `198.51.100.10` 上的 Agent 节点 23 已通过节点 Token 连入控制面。修复了一个错误地重复启动 OpenResty、因回环端口冲突反复重启的容器：停止该故障容器后，以 UID 10001 单独启动 Agent 进程，不增加监听端口。原公网网关继续监听 18443/18444，节点服务继续监听回环 18085。
 - 控制面数据库中的 Agent 心跳记录同时显示节点 21、23 最近数秒内收到心跳，证明两台机器上的 Agent 当前可同时连接控制面。该证据只证明在线与心跳，不构成多节点发布验收。
 - 节点 23 的 Agent 配置仍使用 `/etc/orp-node-agent/nginx.conf`，`releaseRoot` 为空且 `probePort` 为 0，因此它不符合候选 `validate`/`publish` 所需的固定非 root profile。该节点不能加入 Agent Canary、候选发布或发布回滚目标。当前只有节点 21 具备已验证的 Agent 发布 profile。
-- 公网路径 `https://8.137.113.9:18443/__orp/public-ip-check` 返回 HTTP 200；随后读取公开 SSE `/api/public/screens/events` 得到 HTTP 200，样本显示 GeoIP `ready`、1 个定位点，快照 `updatedAt` 按秒推进。此结果仅覆盖专用公网 IP 验证路径，不代表所有业务日志、生产队列故障恢复或容量已验收。
+- 公网路径 `https://198.51.100.10:18443/__orp/public-ip-check` 返回 HTTP 200；随后读取公开 SSE `/api/public/screens/events` 得到 HTTP 200，样本显示 GeoIP `ready`、1 个定位点，快照 `updatedAt` 按秒推进。此结果仅覆盖专用公网 IP 验证路径，不代表所有业务日志、生产队列故障恢复或容量已验收。
 - 因缺少第二个已登记且具有固定发布 profile 的 Agent 目标，本轮（2026-10-19）没有执行双节点候选 Canary、跨节点发布或回滚。控制面管理 API 登录凭据验证返回 401；没有绕过 RBAC 直接写数据库。该历史结论已由 2026-10-21 新增节点在线结果更新；双节点发布验收仍待执行。
 
 ## 2026-10-21 新增节点验收
@@ -21,8 +23,22 @@
 - 部署前修复前端权限指令未识别后端超级管理员 `*` 通配权限的问题；重新构建并部署控制面后，管理员可见“注册节点”和“快速接入”操作，节点登记与 Token 签发成功。
 - 目标系统为 AlmaLinux 10.2 x86_64。由于该发行版版本不在 OpenResty 官方二进制包支持列表内，本次从 OpenResty 1.31.1.1 官方源码构建并验证 `openresty -V`；Agent 二进制 SHA-256 为 `986bc6735ac37945a16a5b4e148982d941e8c49c98278812bd430c5da9a853f4`。
 - OpenResty 与 Agent 均由 `orp-agent` 非 root 用户运行，发布根目录为 `/etc/openresty/generated`，活动配置为 `active/nginx.conf`，固定版本探针为回环 `127.0.0.1:18080/__orp/release`。目标机仅保留 SSH `22/tcp` 与回环 `18080/tcp` 监听；没有新增或占用公网 80/443 端口。
-- Agent 通过已校验的控制面证书连接 `https://8.137.113.9:18443`；网关访问日志记录该源地址的心跳 `POST /api/agent/v1/heartbeat` 返回 204，以及固定任务轮询返回 204。控制台刷新后节点状态为“在线”。目标机本地版本探针正常返回初始 release UUID，`orp-openresty.service` 与 `orp-node-agent.service` 均为 active。
+- Agent 通过已校验的控制面证书连接 `https://198.51.100.10:18443`；网关访问日志记录该源地址的心跳 `POST /api/agent/v1/heartbeat` 返回 204，以及固定任务轮询返回 204。控制台刷新后节点状态为“在线”。目标机本地版本探针正常返回初始 release UUID，`orp-openresty.service` 与 `orp-node-agent.service` 均为 active。
 - 该公网链路 TLS 握手实测约 8.5 秒，因此 Agent 配置将 `httpTimeoutSeconds` 设为 60。首次部署时出现过由 systemd 启动顺序/运行目录造成的瞬时服务失败，随后修复并复查服务稳定运行。尚未在该节点执行候选 `validate`、`publish`、Canary、中央回滚或重启恢复；当前证据只证明服务安装、本机探针、HTTPS 凭据认证与心跳在线。
+
+## 2026-10-22 公网 Agent 校验尝试
+
+- 控制台创建了候选 #4（UUID `687c2ca6-86a6-4870-b07c-aa7837304a0c`），冻结目标仅为节点 25，自动发布关闭。快照 Diff 仅包含回环管理探针 `127.0.0.1:18080`，无业务 HTTP/Stream 监听，因此此次候选不占用目标机 80/443。
+- Agent 首次校验任务运行后因租约过期标记为“结果未知”；随后追加的第二次尝试在节点已有未完成任务时被拒绝（`node already has a pending Agent task`）。候选目前暂停，未创建发布批次，也未发布配置。
+- SSH 只读检查确认 `orp-node-agent.service`、`orp-openresty.service` 仍运行，目标机只监听 SSH `22/tcp` 和回环 `127.0.0.1:18080`。Agent 日志中从 `198.51.100.10:18443` 拉取任务及发送心跳持续出现 60 秒响应头超时/EOF。
+- 为避免校验任务先于远端 Agent 完成而过期，隔离构建中的控制面将 Agent 校验任务 TTL 提高到 8 分钟、worker/job lease 提高到 7 分钟；Agent HTTP 超时上限放宽到 3 分钟，目标配置当前为 120 秒。目标节点服务保持 active，监听仍只有 `127.0.0.1:18080`，未使用 80/443。
+- 已按仓库 `build.sh` 生成包含前端资源的 Linux/amd64 控制面程序并部署到 `198.51.100.10`，替换时短暂部署过 macOS 二进制导致 systemd `203/EXEC`，随后立即回滚恢复服务并重新以 `GOOS=linux GOARCH=amd64` 构建部署。当前公网 `/healthz` 返回 `200`，首页和 JS 静态资源均返回 `200`；Chrome 原标签仍显示旧的“前端资源尚未嵌入”页面，需在浏览器强制刷新后确认前端视图。
+- 控制端网关先恢复收到节点 25 的任务轮询 `204`，随后心跳 POST 也连续恢复成功：`01:42:14` 与 `01:42:41 UTC` 均返回 `204`；两台主机上的 Agent/OpenResty 服务均 active，目标仅监听 `127.0.0.1:18080`。这证明该时段 Agent 通信恢复，但此前间歇 EOF 说明长路径稳定性尚需继续观察。候选仍处于暂停状态，未重试校验、未创建发布批次，也未发布配置；待控制台强制刷新并确认在线状态后再单独重试候选，不得将既有未知任务标记为校验通过或发布验收。
+
+### 2026-10-22 生产登录路径修复
+
+- 生产完整构建的运行时配置 `VITE_GLOB_API_URL` 为空，导致浏览器把登录请求发到 `/auth/login`（网关返回 404），认证配置 `/auth/config` 则误命中 SPA 并以 HTML/200 返回，页面因此显示内部错误。
+- 已在 `orp-frontend/apps/web-antd/.env.example` 明确设置 `VITE_GLOB_API_URL=/api`，重建并重新部署 Linux/amd64 控制面。线上运行时配置现为 `/api`；`/api/auth/config` 返回后端 JSON，`/api/auth/login` 空请求按预期返回 400“用户名和密码不能为空”，登录 JS 返回 200。该检查未使用真实口令，未重置账号密码；需浏览器强制刷新后再由用户确认实际登录。
 
 用户已启动“完整 API 网关能力”补齐工作。阶段与验收标准见 [`api-gateway-roadmap.md`](api-gateway-roadmap.md)。2026-10-19 本轮把允许 HTTP 方法与路由级限流接入 Quickstart 路由抽屉、前端类型和 OpenAPI 契约；配置由 `/api/orp/http-listeners` 保存至 `orp_resource`，进入候选/发布器使用的同一资源模型。后端校验方法枚举及限流范围，渲染 `limit_except`、`limit_req_zone` 与 `limit_req`；限流默认关闭以维持现有行为。本地构建通过；目标 `nginx -t` 和真实 GET/POST/超限请求行为尚未验收，旧 `/api/centers/{centerID}/http-servers` 表模型仍为独立兼容面。完整 API 网关仍未完成。
 
@@ -44,7 +60,7 @@
 | 配置比对统计 | 已区分三种统计口径 | 操作记录是中心范围内、从所选节点最近一次成功下发时间起的审计事件；资源净差异按该节点最近成功发布的冻结快照对比当前中心资源；文本增删行数对比该节点运行配置与最终渲染配置。范围与单位不同，不要求数值相等。首发前没有资源快照基线，只展示初始配置文本差异。 |
 | ADR-0015 异步候选与发布 | 支持固定目标，非通用 | V44/V46、候选 API、attempt/job 持久化、租约/公平调度和失败重试已接入。Worker 对固定 Quickstart 节点执行候选目录 `nginx -t`，对目标快照含已登记 Agent 的异地节点复用固定 `validate` task/artifact API。候选冻结时保存逐节点版本/摘要及语义、文本 Diff；每中心 `maxInflight` 有 RBAC、审计与跨实例限额。候选管理、Diff、中心策略已有界面。候选默认只校验；创建时可显式启用“所有目标通过后自动发布”，或通过 `orp:publish` 手动触发。V49 关联发布批次并用 DB lease 防重复创建；发起前重新核验权限、配置、节点身份和冻结基线。非 Quickstart 无 Agent、root-master/helper、原生指令及其他拓扑会明确失败。 |
 | 进程中断恢复 | 有限、安全优先恢复 | V47 持久化 Agent task→batch/item 关联。控制面重启后取消未领取任务，可信成功结果可记为成功；存在未开始或结果未知项的批次进入 `recovery_required`。`POST /api/orp/publish/batches/{id}/reconcile-continue` 要求逐项提交人工观察 UUID，并由本地固定探针或 Agent 固定 `probe` 再核对：只接受该冻结候选 UUID 或通过预检记录的基线 UUID。批次详情返回真实 item ID 和服务器计算的 `requiresReconciliation`；进度抽屉只为这些项目收集人工观察 UUID。已开始但仍在基线的失败项只标为跳过，绝不重放；仅原未开始项在目标身份未变化、候选仍已校验且活动版本仍等于冻结基线时重新入队。缺少基线、探针不匹配、候选失效或身份变化时拒绝续跑。尚待真实 Agent/MySQL 重启场景验收。 |
-| 节点 Agent | 受限 profile 已有独立部署验收 | 独立 HTTPS listener 支持心跳、固定 reload、候选制品读取、`validate`/`publish`/`probe` 任务及幂等结果回报。`probe` 仅读取固定本机 release endpoint，并核对从冻结候选派生的 UUID；候选发布限固定非 root profile。2026-10-18 已在隔离 Docker 容器部署节点 21，控制面节点状态在线；候选校验、发布和历史回滚成功。节点 23 在 `8.137.113.9` 在线，但使用旧配置且仅监听回环 `127.0.0.1:18085`，不满足固定发布 profile。2026-10-21 在 `104.223.120.245` 部署节点 25，采用固定非 root profile，Agent 心跳在线；该节点尚未执行候选校验、发布、Canary 或回滚。多节点 Canary/恢复、root-master/helper 和其他拓扑仍未验收。 |
+| 节点 Agent | 受限 profile 已有独立部署验收 | 独立 HTTPS listener 支持心跳、固定 reload、候选制品读取、`validate`/`publish`/`probe` 任务及幂等结果回报。`probe` 仅读取固定本机 release endpoint，并核对从冻结候选派生的 UUID；候选发布限固定非 root profile。2026-10-18 已在隔离 Docker 容器部署节点 21，控制面节点状态在线；候选校验、发布和历史回滚成功。节点 23 在 `198.51.100.10` 在线，但使用旧配置且仅监听回环 `127.0.0.1:18085`，不满足固定发布 profile。2026-10-21 在 `198.51.100.11` 部署节点 25，采用固定非 root profile，Agent 心跳在线；该节点尚未执行候选校验、发布、Canary 或回滚。多节点 Canary/恢复、root-master/helper 和其他拓扑仍未验收。 |
 | 监控与大屏 | 已实现（本地数据源） | 节点指标 REST 与单节点 1 秒 SSE、健康样本、延迟历史、大盘 REST/SSE；独立大屏提供世界及 23 个行政区的 2D/3D 卡片、名称/代码搜索、亮暗主题和地图下钻。来源点与流线依赖 GeoIP 公网请求数据。Redis 可用于快照缓存和生成队列，不是配置权威；生产容量、告警 SLO 和高可用尚未验收。 |
 | 日志 | 本地链路已实现，生产运维有验收文档 | Filebeat 配置独立持久化 registry/磁盘队列及可配置队列上限、Kafka ACK；控制面 consumer 将超限/无效 envelope 的 topic/partition/offset、字节数、SHA-256 和固定原因码写入拒绝表，只有拒绝元数据落库后才提交 offset，避免 poison message 无限阻塞。原始拒绝 payload 不存储，拒绝记录目前没有 UI/API；生产容量、保留、归档与故障注入仍须按 [`kafka-log-operations.md`](kafka-log-operations.md) 和 Quickstart [`LOG-OPERATIONS.md`](../../../orp-quickstart/deploy/LOG-OPERATIONS.md) 完成目标环境验收。 |
 | GeoIP | 专用公网 IP 验证路径实时链路已验收；其他日志来源仍待验证 | 服务器 City MMDB 解码、`/__orp/public-ip-check` 的公网访问日志、Filebeat→Redpanda→MySQL→大屏 SSE 闭环已通过单请求验收：数据库事件数由 4 增至 5、consumer lag 为 0，SSE 快照显示 1 个请求和 1 个 GeoIP 点。该服务器新增 JSON access log 和独立 Filebeat 容器，仅采集此专用路径；不表示所有 gateway 访问日志、生产保留/容量/故障恢复均已验收。数据库文件被 `.gitignore` 排除；DB-IP City Lite 地图显示 CC BY 4.0 来源链接。详见 [`geoip-operations.md`](geoip-operations.md) 与 [`kafka-log-operations.md`](kafka-log-operations.md)。 |
@@ -102,17 +118,17 @@
 
 ## 已验证（历史记录，日期截至所列批次）
 
-- 2026-10-19 公网大屏路由与行政区索引修复：用户通过 `https://8.137.113.9:18443/screen/?map=world&mode=2d` 访问时，原配置将 `/screen/` 交给控制面 SPA，显示默认控制台；随后控制台“大屏展示”页请求 `/maps/admin-index.json` 被大屏静态目录错误接管，返回 404。已在 18443 网关增加 `/screen/` 静态入口，将大屏所需根路径 `/maps/*`、`/dotted-globe.js` 映射到只读大屏资源目录，并为 `/maps/admin-index.json` 增加精确路由代理到控制面静态资源。`nginx -t` 与 reload 成功；行政区索引通过公网返回 200，JSON 根节点为中国且含 34 个省级条目；世界地图与大屏资源可访问，18443 的 `/api/public/screens/events` 返回 SSE dashboard 事件，控制台 `/` 仍返回 OpenResty Pilot。18444 原有大屏入口及两个监听端口均不变。
+- 2026-10-19 公网大屏路由与行政区索引修复：用户通过 `https://198.51.100.10:18443/screen/?map=world&mode=2d` 访问时，原配置将 `/screen/` 交给控制面 SPA，显示默认控制台；随后控制台“大屏展示”页请求 `/maps/admin-index.json` 被大屏静态目录错误接管，返回 404。已在 18443 网关增加 `/screen/` 静态入口，将大屏所需根路径 `/maps/*`、`/dotted-globe.js` 映射到只读大屏资源目录，并为 `/maps/admin-index.json` 增加精确路由代理到控制面静态资源。`nginx -t` 与 reload 成功；行政区索引通过公网返回 200，JSON 根节点为中国且含 34 个省级条目；世界地图与大屏资源可访问，18443 的 `/api/public/screens/events` 返回 SSE dashboard 事件，控制台 `/` 仍返回 OpenResty Pilot。18444 原有大屏入口及两个监听端口均不变。
 - 2026-10-18 独立公网部署复核：控制台使用 TCP 18443，大屏使用 TCP 18444；两个公网端口 TCP 握手成功，控制台 `/healthz` 返回 `200`，大屏 `/index.html` 返回 `200`。匿名 `/api/auth/config` 仅包含 `captchaEnabled`、`username`，不包含 `password`。服务运行于全新数据库；未导入旧项目业务数据，未配置 Kafka，也未接入 WAF 节点，因此当前没有真实 WAF 流量。使用自签名 TLS 证书，浏览器会显示信任警告。该结果是独立服务器部署与连通性验收，不等同于生产环境安全、容量、高可用和真实业务验收。
-- 2026-10-18 独立 Agent 部署验收：在 `192.168.100.6` 上以 `orp-agent` UID 10001 的隔离 Docker 容器运行 OpenResty 与 Agent；OpenResty 探针只映射到宿主机回环 `127.0.0.1:18080`。Agent 通过 `https://8.137.113.9:18443` 的专用 `/api/agent/v1/` 网关路径，以节点专用 Token 连接控制面 Agent HTTPS listener（后端仅绑定 `127.0.0.1:18082`）；控制面节点 21 显示在线。候选节点 `nginx -t` 成功，发布批次 2、3 成功，中央历史回滚批次 4 成功；Agent task 记录含 `candidate-validate`、`validate`、`publish` 和 `probe` 成功结果，回滚后 `/__orp/release` 返回新生成的回滚 UUID `b2eb0adb-b0e6-4d6f-8b60-4e9a71067905`。临时 HTTP 监听资源已从当前草稿移除。验证覆盖单个 Agent 的非 root profile，不代表多节点 Canary 观察门槛、控制面重启恢复、root-master/helper、多机拓扑或生产容量已经验收；短时制品下载超时和初次目录权限错误均经重试/修正后成功，相关任务失败证据保留在审计历史中。
+- 2026-10-18 独立 Agent 部署验收：在 `192.0.2.10` 上以 `orp-agent` UID 10001 的隔离 Docker 容器运行 OpenResty 与 Agent；OpenResty 探针只映射到宿主机回环 `127.0.0.1:18080`。Agent 通过 `https://198.51.100.10:18443` 的专用 `/api/agent/v1/` 网关路径，以节点专用 Token 连接控制面 Agent HTTPS listener（后端仅绑定 `127.0.0.1:18082`）；控制面节点 21 显示在线。候选节点 `nginx -t` 成功，发布批次 2、3 成功，中央历史回滚批次 4 成功；Agent task 记录含 `candidate-validate`、`validate`、`publish` 和 `probe` 成功结果，回滚后 `/__orp/release` 返回新生成的回滚 UUID `b2eb0adb-b0e6-4d6f-8b60-4e9a71067905`。临时 HTTP 监听资源已从当前草稿移除。验证覆盖单个 Agent 的非 root profile，不代表多节点 Canary 观察门槛、控制面重启恢复、root-master/helper、多机拓扑或生产容量已经验收；短时制品下载超时和初次目录权限错误均经重试/修正后成功，相关任务失败证据保留在审计历史中。
 
-- 2026-10-18 公网来源 IP 验收：在 `8.137.113.9` 注册 Agent 节点 23（`public-ip-validation-8-137-113-9`）。公网 TLS 网关 18443 的精确路径 `/__orp/public-ip-check` 转发到仅监听回环的节点服务，未新增公网监听端口，也未占用 80/443。曾经的外部请求得到 200，节点响应包含真实公网客户端地址；测试客户端 IP 的 City MMDB 结果为中国成都。后续排查发现原部署未接 Kafka/Filebeat，本轮增加 loopback-only Redpanda broker 并为控制面配置 `127.0.0.1:9092`，consumer 已启动；不过 Filebeat/节点容器调整失败后已恢复公网服务，采集器尚未稳定运行，尚无链路恢复证据。当前公网请求仅证明来源 IP 转发与单 IP GeoIP 解析，不证明控制面日志、实时日志 SSE、dashboard 聚合或大屏流线。节点 Token 保存在 root 管理的配置目录并只读挂载给 Agent。
+- 2026-10-18 公网来源 IP 验收：在 `198.51.100.10` 注册 Agent 节点 23（`public-ip-validation-198-51-100-10`）。公网 TLS 网关 18443 的精确路径 `/__orp/public-ip-check` 转发到仅监听回环的节点服务，未新增公网监听端口，也未占用 80/443。曾经的外部请求得到 200，节点响应包含真实公网客户端地址；测试客户端 IP 的 City MMDB 结果为中国成都。后续排查发现原部署未接 Kafka/Filebeat，本轮增加 loopback-only Redpanda broker 并为控制面配置 `127.0.0.1:9092`，consumer 已启动；不过 Filebeat/节点容器调整失败后已恢复公网服务，采集器尚未稳定运行，尚无链路恢复证据。当前公网请求仅证明来源 IP 转发与单 IP GeoIP 解析，不证明控制面日志、实时日志 SSE、dashboard 聚合或大屏流线。节点 Token 保存在 root 管理的配置目录并只读挂载给 Agent。
 
 - 2026-10-18 当前复核：`go run ./cmd/openapi-check` 通过（81 条 Go 路由）；前端 `pnpm check:openapi` 通过（81 条路径、113 个操作、127 个示例）。本地 `orp-control-plane` 与 `orp-screen` 均处于运行状态，两个 HTTP 首页返回 200；控制面静态资源包含配置差异三种统计口径。该检查未覆盖本次差异 API 的实际登录态响应 payload，也未运行 Go/前端测试套件。
 - 2026-10-15 本轮静态验证：后端 `go build ./...`、Go OpenAPI 路由检查（81 条路径）、前端 `typecheck`、OpenAPI 检查（81 条路径、113 个操作、127 个示例）、Agent `go build ./...`、两种 Quickstart Compose 配置解析及相关仓库 `git diff --check` 均通过；未运行测试。
 - 2026-10-17 本轮大盘 SSE 本地运行验证：鉴权 SSE 响应头约 0.09 秒返回，首个可用部分指标约 1.7 秒，完整冷缓存快照约 4.7 秒；样本约 16 万条访问记录。首次可用响应已明显提前，但全量访问日志统计仍是冷启动主要耗时。
 - 旧系统业务数据导入已从默认启动路径移除，按用户决定不属于本项目待办。Agent/生产节点重启恢复、Kafka 故障注入和生产容量也未完成目标环境验收。GeoIP 数据库已导入并通过 Reader/单 IP 解码检查，但公网请求到日志、API、大屏流线的端到端链路仍未验收。
-- 2026-10-17 `root@192.168.100.6` 隔离 Agent 验收通过：通过 SSH 回环隧道连接本地控制面，在临时中心 ID 40 注册一次性 Token Agent 节点 ID 41，并将其 OpenResty 限定在专用临时端口 18080。验收过程中发现并修复三处集成问题：控制面制品读取白名单未包含 `candidate-validate`；Agent staging 未允许通过专用安全写入器落盘固定的 `nginx.conf`；中央回滚在持有节点行锁时同步创建探针任务，形成自锁等待。使用重建后的控制面及 Agent 完成候选校验，发布批次 4 在节点 41 成功，目标版本探针和 HTTP 请求均返回预期结果；随后对历史发布执行中央回滚，批次 5 成功，Agent 探针与活动目录均指向回滚生成的新版本 UUID `59ab3ce7-c880-4240-aeb7-3ab254223756`。验证期间 18080 增加了仅允许回环访问的临时入站防护。验收后已停止并删除临时容器、凭证和文件，移除该防护规则，通过 API 删除临时节点 41 与中心 40，并关闭 SSH 隧道；远端 18080/18443 均无监听，本地 Quickstart 原有服务均仍运行。该结果仅覆盖此次隔离非 root Agent 的校验、发布及中央历史回滚链路，不代表 root-master/helper、多节点生产拓扑、重启恢复或生产容量已验收。
+- 2026-10-17 `root@192.0.2.10` 隔离 Agent 验收通过：通过 SSH 回环隧道连接本地控制面，在临时中心 ID 40 注册一次性 Token Agent 节点 ID 41，并将其 OpenResty 限定在专用临时端口 18080。验收过程中发现并修复三处集成问题：控制面制品读取白名单未包含 `candidate-validate`；Agent staging 未允许通过专用安全写入器落盘固定的 `nginx.conf`；中央回滚在持有节点行锁时同步创建探针任务，形成自锁等待。使用重建后的控制面及 Agent 完成候选校验，发布批次 4 在节点 41 成功，目标版本探针和 HTTP 请求均返回预期结果；随后对历史发布执行中央回滚，批次 5 成功，Agent 探针与活动目录均指向回滚生成的新版本 UUID `59ab3ce7-c880-4240-aeb7-3ab254223756`。验证期间 18080 增加了仅允许回环访问的临时入站防护。验收后已停止并删除临时容器、凭证和文件，移除该防护规则，通过 API 删除临时节点 41 与中心 40，并关闭 SSH 隧道；远端 18080/18443 均无监听，本地 Quickstart 原有服务均仍运行。该结果仅覆盖此次隔离非 root Agent 的校验、发布及中央历史回滚链路，不代表 root-master/helper、多节点生产拓扑、重启恢复或生产容量已验收。
 - 2026-10-17 OpenAPI 运行时响应抽样：使用本地管理员只读调用中心列表、候选列表、候选详情和中心并发策略 GET，将实际响应 envelope/data 递归对照 `public/swagger/openapi.json` 的 200 schema，四项通过；当时样本包含 1 个中心和 3 个候选。此前 `pnpm check:openapi` 通过 81 条路径、113 个操作、127 个示例。该抽样没有覆盖写操作、错误响应、无数据/异常状态或所有可选字段组合，不构成完整运行时契约验证。
 - 大盘 SSE 经真实 HTTP 验证：缓存未命中时约 7 毫秒返回等待事件、约 5.1 秒后收到完整快照；同一用户再次进入缓存命中约 9 毫秒收到快照。服务端流推送间隔为 10 秒。
 - 本地 Kafka `127.0.0.1:9092` 上的主题 `orp-access-logs` 已由 Filebeat 自动建立；控制面消费者组正常连接且消费延迟为 0。真实请求 `release.local` 到 east-1 的 HTTP 监听后，访问日志经 Filebeat、Kafka 写入 MySQL，记录正确关联节点 11、HTTP 资源 12 和状态码 200。

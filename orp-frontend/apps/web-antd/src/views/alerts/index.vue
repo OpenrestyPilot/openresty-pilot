@@ -3,8 +3,8 @@ import type {
   AlertChannel,
   AlertChannelPayload,
   AlertChannelType,
-  AlertMessageFormat,
   AlertDelivery,
+  AlertMessageFormat,
   TLSAlertRule,
   TLSAlertRulePayload,
 } from '#/api';
@@ -15,6 +15,7 @@ import { Page } from '@vben/common-ui';
 
 import {
   Button,
+  Empty,
   Form,
   FormItem,
   Input,
@@ -41,6 +42,8 @@ import {
   testAlertChannelApi,
   updateAlertChannelApi,
 } from '#/api';
+import { type Tone, TONE_TAG } from '#/utils/status';
+import { confirmRemoval, MODAL_WIDTH } from '#/utils/ui';
 
 defineOptions({ name: 'AlertNotifications' });
 
@@ -74,6 +77,29 @@ const channelOptions = computed(() =>
 const enabledRuleCount = computed(
   () => rules.value.filter((item) => item.enabled).length,
 );
+
+/** 新建通道必须填写地址；编辑时留空表示沿用已保存地址，不校验。 */
+const webhookUrlRules = computed(() =>
+  editingChannelId.value
+    ? []
+    : [{ required: true, message: '填写 Webhook 地址' }],
+);
+
+/** 发送结果只承担语义：送达成功 / 失败 / 发送中 / 待重试。 */
+const DELIVERY_STATUS: Record<
+  AlertDelivery['status'],
+  { label: string; tone: Tone }
+> = {
+  failed: { label: '失败', tone: 'danger' },
+  pending: { label: '待重试', tone: 'neutral' },
+  sending: { label: '发送中', tone: 'info' },
+  sent: { label: '已送达', tone: 'success' },
+};
+
+function deliveryMeta(record: unknown) {
+  const row = record as AlertDelivery;
+  return DELIVERY_STATUS[row.status] ?? DELIVERY_STATUS.pending;
+}
 
 const channelColumns = [
   { title: '通道名称', dataIndex: 'name', key: 'name', width: 180 },
@@ -184,10 +210,6 @@ async function saveChannel() {
   } catch {
     return;
   }
-  if (!editingChannelId.value && !channelForm.webhookUrl.trim()) {
-    message.warning('请填写 Webhook 地址');
-    return;
-  }
   savingChannel.value = true;
   const payload: AlertChannelPayload = {
     enabled: channelForm.enabled,
@@ -242,16 +264,14 @@ async function testChannel(channel: AlertChannel) {
 }
 
 function confirmDeleteChannel(channel: AlertChannel) {
-  Modal.confirm({
-    content: '删除后会解除证书规则中的关联；历史发送记录仍会保留。',
-    okButtonProps: { danger: true },
-    okText: '删除',
+  confirmRemoval({
+    detail: '删除后会解除证书规则中的关联，历史发送记录仍会保留',
+    label: `通道「${channel.name}」`,
     onOk: async () => {
       await deleteAlertChannelApi(channel.id);
       message.success('告警通道已删除');
       await loadData();
     },
-    title: `确认删除「${channel.name}」？`,
   });
 }
 
@@ -299,11 +319,11 @@ function daysLabel(days: number) {
   return `剩余 ${days} 天`;
 }
 
-function statusColor(status: AlertDelivery['status']) {
-  if (status === 'sent') return 'green';
-  if (status === 'failed') return 'red';
-  if (status === 'sending') return 'blue';
-  return 'gold';
+/** 到期紧迫度：7 天内按失败态、30 天内按警示态，其余中性。 */
+function expiryLevel(daysRemaining: number): 'default' | 'error' | 'warning' {
+  if (daysRemaining <= 7) return 'error';
+  if (daysRemaining <= 30) return 'warning';
+  return 'default';
 }
 
 onMounted(loadData);
@@ -315,7 +335,7 @@ onMounted(loadData);
     description="管理 Webhook / 飞书推送通道，配置 TLS 证书到期提醒，并查看发送结果。"
     title="告警通知"
   >
-    <div class="flex h-full min-h-0 flex-col gap-4">
+    <div class="flex h-full min-h-0 flex-col gap-6">
       <section class="rounded-lg border border-border bg-card">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
           <div>
@@ -336,12 +356,8 @@ onMounted(loadData);
         >
           <template #bodyCell="{ column, record }">
             <template v-if="column.key === 'type'">
-              <Tag :color="record.type === 'feishu' ? 'blue' : 'purple'">
-                {{ record.type === 'feishu' ? '飞书机器人' : 'Webhook' }}
-              </Tag>
-              <Tag v-if="record.type === 'feishu' && record.messageFormat === 'card'" color="purple">
-                卡片
-              </Tag>
+              <Tag>{{ record.type === 'feishu' ? '飞书机器人' : 'Webhook' }}</Tag>
+              <Tag v-if="record.type === 'feishu' && record.messageFormat === 'card'">卡片</Tag>
             </template>
             <template v-else-if="column.key === 'enabled'">
               <Switch
@@ -369,13 +385,14 @@ onMounted(loadData);
               </Space>
             </template>
           </template>
+          <template #emptyText>
+            <Empty
+              :image="Empty.PRESENTED_IMAGE_SIMPLE"
+              class="orp-empty"
+              description="暂无推送通道"
+            />
+          </template>
         </Table>
-        <div
-          v-if="channels.length === 0 && !loading"
-          class="px-4 py-6 text-center text-sm text-muted-foreground"
-        >
-          暂无推送通道。新增 Webhook 或飞书机器人后，可关联到 TLS 证书。
-        </div>
       </section>
 
       <section class="min-h-0 rounded-lg border border-border bg-card">
@@ -409,10 +426,7 @@ onMounted(loadData);
             </template>
             <template v-else-if="column.key === 'expires'">
               <div>{{ formatExpiry(record.notAfter) }}</div>
-              <Tag
-                :color="record.daysRemaining <= 7 ? 'red' : record.daysRemaining <= 30 ? 'gold' : 'green'"
-                class="!m-0"
-              >
+              <Tag :color="expiryLevel(record.daysRemaining)" class="!m-0">
                 {{ daysLabel(record.daysRemaining) }}
               </Tag>
             </template>
@@ -424,9 +438,9 @@ onMounted(loadData);
                 v-model:value="getRuleDraft(asTLSAlertRule(record)).daysBefore"
                 :max="365"
                 :min="1"
-                class="!w-24"
+                addon-after="天"
+                class="!w-28"
               />
-              <span class="ml-1 text-xs text-muted-foreground">天</span>
             </template>
             <template v-else-if="column.key === 'channels'">
               <Select
@@ -445,7 +459,11 @@ onMounted(loadData);
             </template>
           </template>
           <template #emptyText>
-            暂无 TLS 证书，请先录入证书后配置到期提醒。
+            <Empty
+              :image="Empty.PRESENTED_IMAGE_SIMPLE"
+              class="orp-empty"
+              description="暂无 TLS 证书"
+            />
           </template>
         </Table>
         <div v-if="rules.length > 0" class="border-t border-border px-4 py-2 text-xs text-muted-foreground">
@@ -455,7 +473,7 @@ onMounted(loadData);
 
       <section class="min-h-0 flex-1 rounded-lg border border-border bg-card">
         <div class="border-b border-border px-4 py-3">
-          <h2 class="m-0 text-base font-semibold">最近发送记录</h2>
+          <h2 class="m-0 text-base font-semibold">最近 30 条发送记录</h2>
         </div>
         <Table
           :columns="deliveryColumns"
@@ -474,15 +492,25 @@ onMounted(loadData);
               {{ record.eventType === 'tls_expiry' ? 'TLS 到期' : '通道测试' }}
             </template>
             <template v-else-if="column.key === 'status'">
-              <Tag :color="statusColor(record.status)">
-                {{ record.status === 'sent' ? '已送达' : record.status === 'failed' ? '失败' : record.status === 'sending' ? '发送中' : '待重试' }}
+              <Tag :color="TONE_TAG[deliveryMeta(record).tone]">
+                {{ deliveryMeta(record).label }}
               </Tag>
-              <div v-if="record.errorText" class="max-w-52 truncate text-xs text-red-500" :title="record.errorText">
+              <div
+                v-if="record.errorText"
+                class="max-w-52 truncate text-xs text-destructive"
+                :title="record.errorText"
+              >
                 {{ record.errorText }}
               </div>
             </template>
           </template>
-          <template #emptyText>暂无发送记录。可以先使用通道「测试」按钮验证配置。</template>
+          <template #emptyText>
+            <Empty
+              :image="Empty.PRESENTED_IMAGE_SIMPLE"
+              class="orp-empty"
+              description="暂无发送记录"
+            />
+          </template>
         </Table>
       </section>
     </div>
@@ -491,6 +519,7 @@ onMounted(loadData);
       v-model:open="channelModalOpen"
       :confirm-loading="savingChannel"
       :title="editingChannelId ? '编辑告警通道' : '新增告警通道'"
+      :width="MODAL_WIDTH.md"
       ok-text="保存"
       cancel-text="取消"
       @ok="saveChannel"
@@ -525,7 +554,11 @@ onMounted(loadData);
             卡片会突出显示告警标题、证书域名、到期时间和剩余天数。
           </div>
         </FormItem>
-        <FormItem label="Webhook 地址">
+        <FormItem
+          label="Webhook 地址"
+          name="webhookUrl"
+          :rules="webhookUrlRules"
+        >
           <InputPassword
             v-model:value="channelForm.webhookUrl"
             :placeholder="editingChannelId ? `当前地址：${channels.find((item) => item.id === editingChannelId)?.targetHint || '已配置'}；留空保持不变` : channelForm.type === 'feishu' ? '粘贴飞书自定义机器人的 Webhook 地址' : 'https://example.com/your-webhook'"

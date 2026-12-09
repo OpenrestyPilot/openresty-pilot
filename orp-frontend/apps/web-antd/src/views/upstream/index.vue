@@ -1,19 +1,26 @@
 <script lang="ts" setup>
-import type { UpstreamGroup } from '#/api';
 import type { VbenFormProps } from '#/adapter/form';
 import type { VxeGridProps } from '#/adapter/vxe-table';
+import type { UpstreamGroup } from '#/api';
 
 import { Page, useVbenModal } from '@vben/common-ui';
 
-import { Button, Modal as AntModal, Tag, Tooltip } from 'ant-design-vue';
+import { Button, Tag, Tooltip } from 'ant-design-vue';
 
 import { useVbenVxeGrid } from '#/adapter/vxe-table';
-import { deleteUpstreamGroupApi, listCentersApi, listUpstreamGroupsApi } from '#/api';
+import {
+  deleteUpstreamGroupApi,
+  listCentersApi,
+  listUpstreamGroupsApi,
+} from '#/api';
+import { useViewMode } from '#/composables/use-view-mode';
+import { confirmRemoval } from '#/utils/ui';
 
 import UpstreamFormModal from './form-modal.vue';
 
 defineOptions({ name: 'UpstreamGroupManagement' });
 
+const { isExpert } = useViewMode();
 const LB_TEXT: Record<string, string> = {
   consistent_hash: '一致性哈希',
   hash: '通用哈希',
@@ -55,8 +62,6 @@ const formOptions: VbenFormProps = {
 };
 
 const gridOptions: VxeGridProps<UpstreamGroup> = {
-  // 单元格内容自适应行高：关闭全局单行省略截断，后端节点等密集列自动换行完整展示
-  showOverflow: false,
   columns: [
     { title: '序号', type: 'seq', width: 60 },
     { field: 'centerName', title: '所属中心', width: 120 },
@@ -90,7 +95,7 @@ const gridOptions: VxeGridProps<UpstreamGroup> = {
       title: '架构层级',
       titleHelp: {
         content:
-          '架构层级体系：蓝真相源＝控制面权威元数据（唯一事实来源）；真动态＝Lua 运行时热生效；半动态＝Reload 平滑重载；静态层＝需重启节点生效。',
+          '架构层级体系：蓝真相源＝控制面权威元数据；真动态＝Lua 运行时热生效；半动态＝Reload 平滑重载；静态层＝需重启节点生效。',
       },
       minWidth: 200,
     },
@@ -102,6 +107,7 @@ const gridOptions: VxeGridProps<UpstreamGroup> = {
       width: 150,
     },
   ],
+  emptyText: '暂无上游组',
   height: 'auto',
   minHeight: 480,
   pagerConfig: {},
@@ -120,6 +126,7 @@ const gridOptions: VxeGridProps<UpstreamGroup> = {
       },
     },
   },
+  showOverflow: true,
   toolbarConfig: { custom: true, refresh: true, zoom: true },
 };
 
@@ -139,21 +146,15 @@ function onEdit(row: UpstreamGroup) {
 
 function onDelete(row: UpstreamGroup) {
   const referenced = row.referenced ?? [];
-  AntModal.confirm({
-    content: referenced.length > 0
-      ? `该上游组正被引用：${referenced.join('、')}。删除前需先在对应监听/服务中解除引用。`
-      : '删除后该上游服务器组不再参与流量转发。',
-    okButtonProps: { danger: true },
-    okText: '确认删除',
+  confirmRemoval({
+    detail: referenced.length > 0
+      ? `该上游组正被引用：${referenced.join('、')}，需先在对应监听/服务中解除引用`
+      : '删除后该上游组不再参与流量转发',
+    label: `上游组「${row.name}」`,
     onOk: async () => {
-      try {
-        await deleteUpstreamGroupApi(row.id);
-        gridApi.query();
-      } catch {
-        // 错误提示由请求拦截器统一处理
-      }
+      await deleteUpstreamGroupApi(row.id);
+      gridApi.query();
     },
-    title: `确认删除上游组 ${row.name}？`,
   });
 }
 </script>
@@ -166,35 +167,35 @@ function onDelete(row: UpstreamGroup) {
   >
     <Grid table-title="Upstream 列表">
       <template #toolbar-tools>
-        <Button v-access:code="'orp:config:write'" type="primary" @click="onCreate">新增上游组</Button>
+        <div class="flex items-center gap-2">
+          <Button v-access:code="'orp:config:write'" type="primary" @click="onCreate">
+            新增上游组
+          </Button>
+        </div>
       </template>
       <template #layer>
         <Tooltip
-          title="蓝真相源 (ORP CMDB)：ORP 控制面 CMDB 为上游服务拓扑的唯一权威数据源（Single Source of Truth），集中登记后端节点、权重与健康检查，数据面网关据此同步，禁止配置漂移。"
+          title="蓝真相源：上游组拓扑以控制面 CMDB 为唯一权威数据源，数据面据此同步。"
         >
-          <span
-            class="inline-flex cursor-help items-center gap-1 text-xs text-blue-600 bg-blue-50 px-2 py-0.5 rounded border border-blue-200"
-          >
-            <span class="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
-            蓝真相源 (ORP CMDB)
-          </span>
+          <span class="cursor-help text-xs text-muted-foreground">蓝真相源</span>
         </Tooltip>
       </template>
       <template #name="{ row }">
-        <div class="flex flex-col">
+        <div class="flex flex-col gap-1">
           <span class="font-medium">{{ row.name }}</span>
-          <span v-if="row.description" class="text-xs text-gray-400 break-words">{{ row.description }}</span>
-          <div v-if="row.directives && row.directives.length > 0" class="mt-1 flex flex-wrap gap-1">
-            <Tooltip :title="row.directives.map((d: any) => `${d.name} ${d.value}`).join('; ')">
-              <Tag color="purple" class="!m-0 text-[11px] cursor-help">
-                块指令 ({{ row.directives.length }})
-              </Tag>
-            </Tooltip>
-          </div>
+          <span v-if="row.description" class="text-xs text-muted-foreground break-words">{{ row.description }}</span>
+          <Tooltip
+            v-if="isExpert && row.directives && row.directives.length > 0"
+            :title="row.directives.map((d: any) => `${d.name} ${d.value}`).join('; ')"
+          >
+            <span class="cursor-help text-xs text-muted-foreground">
+              块指令 {{ row.directives.length }}
+            </span>
+          </Tooltip>
         </div>
       </template>
       <template #lb="{ row }">
-        <Tag color="blue">{{ LB_TEXT[row.lbPolicy] ?? row.lbPolicy }}</Tag>
+        <Tag>{{ LB_TEXT[row.lbPolicy] ?? row.lbPolicy }}</Tag>
       </template>
       <template #nodes="{ row }">
         <div class="flex flex-wrap gap-1">
@@ -203,21 +204,21 @@ function onDelete(row: UpstreamGroup) {
             :key="`${node.host}:${node.port}`"
             :title="`权重 w${node.weight} · max_fails ${node.maxFails} · fail_timeout ${node.failTimeoutSec}s${node.slowStartSec ? ` · 慢启动 ${node.slowStartSec}s` : ''}`"
           >
-            <Tag :color="node.backup ? 'orange' : 'green'">
-              {{ node.host }}:{{ node.port }}
-              <span class="text-xs opacity-70">w{{ node.weight }}</span>
+            <Tag>
+              <span class="orp-mono">{{ node.host }}:{{ node.port }}</span>
+              <span class="text-xs text-muted-foreground">
+                w{{ node.weight }}{{ node.backup ? ' · 备' : '' }}
+              </span>
             </Tag>
           </Tooltip>
         </div>
       </template>
       <template #health="{ row }">
-        <div class="flex flex-col text-xs">
-          <Tag v-if="row.healthCheck.type === 'none'" color="default">被动检查</Tag>
+        <div class="flex flex-col items-start gap-1 text-xs">
+          <Tag v-if="row.healthCheck.type === 'none'">被动检查</Tag>
           <template v-else>
-            <Tag :color="row.healthCheck.type === 'http' ? 'green' : 'blue'">
-              主动 {{ row.healthCheck.type === 'http' ? 'HTTP' : 'TCP' }}
-            </Tag>
-            <span class="text-gray-400 mt-0.5">
+            <Tag>主动 {{ row.healthCheck.type === 'http' ? 'HTTP' : 'TCP' }}</Tag>
+            <span class="text-xs text-muted-foreground">
               间隔 {{ row.healthCheck.intervalSec }}s
               <template v-if="row.healthCheck.type === 'http'">
                 · {{ row.healthCheck.path }} · {{ row.healthCheck.expectedStatus.join('/') }}

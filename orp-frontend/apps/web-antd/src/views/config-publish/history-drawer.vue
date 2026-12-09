@@ -12,7 +12,7 @@ import { computed, reactive, ref, watch } from 'vue';
 
 import { useVbenDrawer } from '@vben/common-ui';
 
-import { Button, message, Popconfirm, Select, Spin, Table, Tag } from 'ant-design-vue';
+import { Button, message, Select, Spin, Table, Tag } from 'ant-design-vue';
 
 import {
   getPublishHistoryStatsApi,
@@ -21,6 +21,7 @@ import {
   listPublishHistoryApi,
   rollbackPublishApi,
 } from '#/api';
+import { confirmAction, EMPTY_VALUE } from '#/utils/ui';
 
 defineOptions({ name: 'PublishHistoryDrawer' });
 
@@ -42,11 +43,12 @@ const ACTION_TEXT: Record<string, string> = {
   rollback: '回滚',
   update: '修改',
 };
+/** 动作只承担语义：新增成功、删除失败、回滚警示、修改中性 */
 const ACTION_COLOR: Record<string, string> = {
-  create: 'green',
-  delete: 'red',
-  rollback: 'orange',
-  update: 'blue',
+  create: 'success',
+  delete: 'error',
+  rollback: 'warning',
+  update: 'default',
 };
 
 const centers = ref<Center[]>([]);
@@ -64,7 +66,7 @@ const pager = reactive<{ current: number; pageSize: number }>({
 });
 
 const [Drawer, drawerApi] = useVbenDrawer<{ nodeId?: number }>({
-  class: 'w-[860px]',
+  class: 'w-[880px]',
   confirmText: '关闭',
   showCancelButton: false,
   onConfirm() {
@@ -98,18 +100,18 @@ const nodeOptions = computed(() => {
 /** 顶部统计卡片数据（发布成功率 + 高频变更中心） */
 const stats = ref<null | PublishHistoryStats>(null);
 
-/** 成功率阈值配色：≥95% 绿 / 80-95% 橙 / <80% 红 */
+/** 成功率阈值配色：≥95% 成功 / 80-95% 待关注 / <80% 失败 */
 const rateClass = computed(() => {
   const r = stats.value?.successRate ?? 100;
-  if (r >= 95) return 'text-green-600 dark:text-green-400';
-  if (r >= 80) return 'text-amber-600 dark:text-amber-400';
-  return 'text-rose-600 dark:text-rose-400';
+  if (r >= 95) return 'text-success';
+  if (r >= 80) return 'text-warning';
+  return 'text-destructive';
 });
 const rateBarClass = computed(() => {
   const r = stats.value?.successRate ?? 100;
-  if (r >= 95) return 'bg-green-500';
-  if (r >= 80) return 'bg-amber-500';
-  return 'bg-rose-500';
+  if (r >= 95) return 'bg-success';
+  if (r >= 80) return 'bg-warning';
+  return 'bg-destructive';
 });
 
 async function loadStats() {
@@ -192,6 +194,17 @@ async function onRollback(row: PublishHistoryItem) {
   }
 }
 
+/** 回滚会改变实例运行配置，走统一不可撤销确认 */
+function confirmRollback(row: PublishHistoryItem) {
+  confirmAction({
+    danger: true,
+    detail: `将历史配置冻结为新候选，在实例 ${row.nodeName} 上重新执行 nginx -t，通过后立即激活并 reload；当前数据库草稿仍保留，可再次预检发布`,
+    okText: '确认回滚',
+    onOk: () => onRollback(row),
+    title: `回滚至 ${row.createdAt} 的配置版本？`,
+  });
+}
+
 const columns: TableColumnsType = [
   { dataIndex: 'createdAt', title: '下发时间', width: 155 },
   { dataIndex: 'centerName', title: '中心', width: 120 },
@@ -209,74 +222,70 @@ const columns: TableColumnsType = [
   <Drawer>
     <div
       v-if="stats"
-      class="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3"
+      class="mb-4 grid grid-cols-1 gap-4 md:grid-cols-3"
     >
-      <div
-        class="rounded-lg border border-gray-200 p-4 dark:border-gray-700 dark:bg-gray-800/40"
-      >
-        <div class="text-xs text-gray-400">发布成功率</div>
+      <div class="rounded-lg border border-border p-4">
+        <div class="text-xs text-muted-foreground">发布成功率</div>
         <div class="mt-1 flex items-baseline gap-1">
-          <span class="text-3xl font-semibold" :class="rateClass">
+          <span class="orp-mono text-2xl font-medium" :class="rateClass">
             {{ stats.successRate.toFixed(1) }}
           </span>
-          <span class="text-sm text-gray-400">%</span>
+          <span class="text-sm text-muted-foreground">%</span>
         </div>
-        <div class="mt-2 h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700">
+        <div class="mt-2 h-1.5 w-full rounded-sm bg-muted">
           <div
-            class="h-full rounded-full transition-all"
+            class="h-full rounded-sm"
             :class="rateBarClass"
             :style="{ width: `${stats.successRate}%` }"
           ></div>
         </div>
-        <div class="mt-2 text-xs text-gray-400">
+        <div class="mt-2 text-xs text-muted-foreground">
           成功 {{ stats.successCount }} · 失败 {{ stats.failCount }} ·
           {{ stats.totalBatches }} 个批次
         </div>
       </div>
-      <div
-        class="rounded-lg border border-gray-200 p-4 md:col-span-2 dark:border-gray-700 dark:bg-gray-800/40"
-      >
-        <div class="mb-1 text-xs text-gray-400">高频变更中心 Top5</div>
+      <div class="rounded-lg border border-border p-4 md:col-span-2">
+        <div class="mb-2 text-xs text-muted-foreground">高频变更中心 Top5</div>
         <div
           v-for="c in stats.topCenters"
           :key="c.name"
-          class="mt-2.5"
+          class="mt-3"
         >
           <div class="flex items-center justify-between text-xs">
             <span class="font-medium">{{ c.name }}</span>
-            <span class="text-gray-400">{{ c.count }} 次 · {{ c.percent }}%</span>
+            <span class="orp-mono text-muted-foreground">{{ c.count }} 次 · {{ c.percent }}%</span>
           </div>
-          <div class="mt-1 h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700">
+          <div class="mt-1 h-1.5 w-full rounded-sm bg-muted">
             <div
-              class="h-full rounded-full bg-blue-500 transition-all dark:bg-blue-400"
+              class="h-full rounded-sm bg-primary"
               :style="{ width: `${c.percent}%` }"
             ></div>
           </div>
         </div>
       </div>
     </div>
-    <div class="mb-3 flex flex-wrap items-center gap-2">
+    <div class="mb-4 flex flex-wrap items-center gap-2">
       <Select
         v-model:value="filter.centerId"
         :options="[
           ...centers.map((c) => ({ label: c.name, value: c.id })),
         ]"
         allow-clear
-        class="w-44"
+        class="w-40"
+        option-filter-prop="label"
         placeholder="按中心筛选"
         show-search
-        option-filter-prop="label"
       />
       <Select
         v-model:value="filter.nodeId"
         :options="nodeOptions"
         allow-clear
-        class="w-52"
+        class="w-56"
+        option-filter-prop="label"
         placeholder="按实例筛选"
         show-search
-        option-filter-prop="label"
       />
-      <span class="ml-auto text-xs text-gray-400">共 {{ total }} 条记录</span>
+      <span class="ml-auto text-xs text-muted-foreground">共 {{ total }} 条记录</span>
     </div>
 
     <Spin :spinning="loading">
@@ -297,14 +306,15 @@ const columns: TableColumnsType = [
       >
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'modules'">
-            <Tag
-              v-for="m in record.modules"
-              :key="m"
-              class="!m-0 mr-1"
-              color="geekblue"
-            >
-              {{ MODULE_TEXT[m] ?? m }}
-            </Tag>
+            <div class="flex flex-wrap gap-1">
+              <Tag
+                v-for="m in record.modules"
+                :key="m"
+                class="!m-0"
+              >
+                {{ MODULE_TEXT[m] ?? m }}
+              </Tag>
+            </div>
           </template>
           <template v-else-if="column.key === 'result'">
             <Tag :color="record.result === 'success' ? 'success' : 'error'">
@@ -312,57 +322,45 @@ const columns: TableColumnsType = [
             </Tag>
           </template>
           <template v-else-if="column.key === 'lines'">
-            <span class="text-emerald-600">+{{ record.addCount }}</span>
-            <span class="mx-1 text-gray-400">/</span>
-            <span class="text-rose-600">-{{ record.delCount }}</span>
+            <span class="orp-mono text-success">+{{ record.addCount }}</span>
+            <span class="mx-1 text-muted-foreground">/</span>
+            <span class="orp-mono text-destructive">-{{ record.delCount }}</span>
           </template>
           <template v-else-if="column.key === 'duration'">
-            {{ (record.durationMs / 1000).toFixed(1) }}s
+            <span class="orp-mono">{{ (record.durationMs / 1000).toFixed(1) }}s</span>
           </template>
           <template v-else-if="column.key === 'action'">
-            <Popconfirm
+            <Button
               v-if="record.result === 'success'"
-              ok-text="确认回滚"
-              cancel-text="取消"
+              danger
               :disabled="rollingId != null"
-              :title="`回滚至 ${record.createdAt} 版本？`"
-              @confirm="onRollback(record as PublishHistoryItem)"
+              :loading="rollingId === record.id"
+              size="small"
+              type="link"
+              @click="confirmRollback(record as PublishHistoryItem)"
             >
-              <template #description>
-                <div class="max-w-72 text-xs leading-5">
-                  将历史配置冻结为新候选，在实例 {{ record.nodeName }} 上重新执行 nginx -t，
-                  通过后立即激活并 reload。当前数据库草稿仍保留，可再次预检发布。
-                </div>
-              </template>
-              <Button
-                danger
-                :loading="rollingId === record.id"
-                size="small"
-                type="link"
-              >
-                回滚
-              </Button>
-            </Popconfirm>
-            <span v-else class="text-xs text-gray-400">—</span>
+              回滚
+            </Button>
+            <span v-else class="text-xs text-muted-foreground">{{ EMPTY_VALUE }}</span>
           </template>
         </template>
         <template #expandedRowRender="{ record }">
-          <div class="flex flex-col gap-1.5 py-1">
+          <div class="flex flex-col gap-2 py-1">
             <div
               v-for="(ev, ix) in record.events"
               :key="ix"
               class="flex flex-wrap items-center gap-2 text-xs"
             >
-              <span class="text-gray-400">{{ ev.ts }}</span>
+              <span class="orp-mono text-muted-foreground">{{ ev.ts }}</span>
               <Tag class="!m-0" :color="ACTION_COLOR[ev.action]">
                 {{ ACTION_TEXT[ev.action] ?? ev.action }}
               </Tag>
-              <span class="text-gray-500">
+              <span class="text-muted-foreground">
                 {{ MODULE_TEXT[ev.module] ?? ev.module }}
               </span>
-              <span class="font-mono">{{ ev.target }}</span>
+              <span class="orp-mono">{{ ev.target }}</span>
             </div>
-            <div v-if="!record.events.length" class="text-xs text-gray-400">
+            <div v-if="!record.events.length" class="text-xs text-muted-foreground">
               暂无明细事件
             </div>
           </div>

@@ -26,7 +26,7 @@ const [Form, formApi] = useVbenForm({
   schema: [
     {
       component: 'Input',
-      componentProps: { placeholder: '2-32 位，小写字母开头' },
+      componentProps: { placeholder: '例如：ops_admin' },
       dependencies: {
         disabled: (values) => Boolean(values._edit),
         triggerFields: ['_edit'],
@@ -40,7 +40,7 @@ const [Form, formApi] = useVbenForm({
       componentProps: { maxLength: 64, placeholder: '例如：张三' },
       fieldName: 'realName',
       label: '姓名',
-      rules: z.string().min(1, { message: '请输入姓名' }),
+      rules: z.string().min(1, { message: '姓名为必填项' }),
     },
     {
       component: 'ApiSelect',
@@ -50,7 +50,7 @@ const [Form, formApi] = useVbenForm({
           return res.items.map((r) => ({ label: r.name, value: r.id }));
         },
         mode: 'multiple',
-        placeholder: '请选择角色（可多选）',
+        placeholder: '按角色名称选择，可多选',
       },
       fieldName: 'roleIds',
       label: '所属角色',
@@ -76,9 +76,10 @@ const [Form, formApi] = useVbenForm({
     },
     {
       component: 'InputPassword',
-      componentProps: { maxLength: 72, placeholder: '至少 12 位，仅新增用户时必填' },
+      componentProps: { maxLength: 72, placeholder: '至少 12 位' },
       dependencies: { if: (values) => !values._edit, triggerFields: ['_edit'] },
       fieldName: 'password',
+      help: '至少 12 位，仅新增用户时填写',
       label: '初始密码',
       rules: z.string().min(12, { message: '密码至少 12 位' }).optional().or(z.literal('')),
     },
@@ -87,7 +88,7 @@ const [Form, formApi] = useVbenForm({
       componentProps: {
         options: [
           { label: '启用', value: 'enabled' },
-          { label: '禁用', value: 'disabled' },
+          { label: '停用', value: 'disabled' },
         ],
       },
       fieldName: 'status',

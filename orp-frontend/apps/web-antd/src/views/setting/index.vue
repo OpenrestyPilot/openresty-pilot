@@ -14,6 +14,7 @@ import {
   Modal as AntModal,
   Popconfirm,
   Select,
+  Spin,
   Switch,
   Tag,
   Tooltip,
@@ -30,26 +31,19 @@ import {
   listSettingsApi,
   toggleSettingStatusApi,
 } from '#/api';
+import { confirmRemoval, MODAL_WIDTH } from '#/utils/ui';
 
 import SettingFormModal from './form-modal.vue';
 import SettingGroupModal from './group-modal.vue';
 
 defineOptions({ name: 'SystemSettingManagement' });
 
-/** 参数类型徽标 */
-const TYPE_META: Record<string, { color: string; label: string }> = {
-  boolean: { color: 'purple', label: '布尔' },
-  json: { color: 'gold', label: 'JSON' },
-  number: { color: 'cyan', label: '数字' },
-  string: { color: 'blue', label: '字符串' },
-};
-
-/** 分组徽标颜色 */
-const GROUP_COLOR: Record<string, string> = {
-  业务参数: 'cyan',
-  安全策略: 'volcano',
-  接口密钥: 'gold',
-  系统基础: 'blue',
+/** 参数类型徽标：分类不承担状态语义，一律中性，靠文字区分 */
+const TYPE_META: Record<string, { label: string }> = {
+  boolean: { label: '布尔' },
+  json: { label: 'JSON' },
+  number: { label: '数字' },
+  string: { label: '字符串' },
 };
 
 const groupOptions = ref<{ label: string; value: string }[]>([
@@ -155,12 +149,7 @@ onMounted(() => {
   void reloadGeoIPStatus();
 });
 
-/** 分组徽标颜色：系统预置组固定配色，自定义组统一紫色 */
-function groupColor(group: string): string {
-  if (GROUP_COLOR[group]) return GROUP_COLOR[group];
-  const g = groups.value.find((x) => x.name === group);
-  return g && !g.isSystem ? 'purple' : 'default';
-}
+/** 分组徽标：系统预置与自定义同形同色，只在名称上区分 */
 
 /** 导航切换分组：同步筛选表单值并触发查询 */
 async function onGroupNav(group: string) {
@@ -334,9 +323,7 @@ async function onBatchMoveOk() {
       selectedRows.value.map((r) => r.id),
       batchMoveTarget.value,
     );
-    message.success(
-      `已移动 ${res.moved} 个配置项至分组「${res.targetGroup}」，列表已同步刷新`,
-    );
+    message.success(`已移动 ${res.moved} 个配置项至分组「${res.targetGroup}」`);
     batchMoveOpen.value = false;
     selectedRows.value = [];
     await reloadGroups();
@@ -356,34 +343,35 @@ function onEdit(row: OrpSetting) {
   settingFormApi.setData({ record: row }).open();
 }
 
-/** 启用/禁用切换（Popconfirm 二次确认） */
+/** 启用/停用切换：轻量二次确认，开关本体保留 */
+const togglingId = ref<null | number | string>(null);
 async function onToggleStatus(row: OrpSetting, checked: boolean) {
+  togglingId.value = row.id;
   try {
     await toggleSettingStatusApi(row.id, checked ? 'enabled' : 'disabled');
-    message.success(
-      `配置「${row.name}」已${checked ? '启用' : '禁用'}，列表已同步刷新`,
-    );
+    message.success(`配置「${row.name}」已${checked ? '启用' : '停用'}`);
     gridApi.query();
   } catch {
     // 错误提示由请求拦截器统一处理；刷新以还原开关状态
     gridApi.query();
+  } finally {
+    togglingId.value = null;
   }
 }
 
 function onDelete(row: OrpSetting) {
-  AntModal.confirm({
-    content: `删除后引用该配置的功能将回退到默认行为，且不可恢复。`,
-    okButtonProps: { danger: true },
-    okText: '确认删除',
+  confirmRemoval({
+    label: `配置「${row.name}」`,
+    detail: '删除后引用该配置的功能将回退到默认行为，且不可恢复',
     onOk: async () => {
       try {
         await deleteSettingApi(row.id);
+        message.success(`配置「${row.name}」已删除`);
         gridApi.query();
       } catch {
         // 错误提示由请求拦截器统一处理
       }
     },
-    title: `确认删除配置「${row.name}」？`,
   });
 }
 </script>
@@ -394,7 +382,7 @@ function onDelete(row: OrpSetting) {
     description="运行配置优先级：显式进程配置（当前通过环境变量或 .env 提供）> 数据库系统配置 > 内置默认值。环境变量覆盖项在此显示当前来源；数据库配置修改后需按配置提示重启控制面。数据库连接、管理员引导凭据和数据加密密钥仍需通过环境变量配置。"
     title="系统配置"
   >
-    <section v-if="canManageSystem" class="bg-card mb-3 rounded-lg border border-border p-4" aria-labelledby="geoip-database-title">
+    <section v-if="canManageSystem" class="bg-card mb-6 rounded-lg border border-border p-4" aria-labelledby="geoip-database-title">
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2">
@@ -406,7 +394,9 @@ function onDelete(row: OrpSetting) {
           <p class="text-muted-foreground mt-1 text-sm">
             导入 MaxMind GeoLite2/GeoIP2 City 或 DB-IP City Lite 的 .mmdb 文件。DB-IP 数据按许可需要在显示位置结果的大屏页提供来源链接；校验通过后地图会在下一次 SSE 更新时显示来源点和流线。
           </p>
-          <div v-if="geoIPLoading" class="text-muted-foreground mt-2 text-xs">正在读取数据库状态…</div>
+          <div v-if="geoIPLoading" class="mt-2">
+            <Spin size="small" />
+          </div>
           <div v-else-if="geoIPStatus?.state === 'ready'" class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
             <span>文件：{{ geoIPStatus.fileName }}</span>
             <span>类型：{{ geoIPStatus.databaseType }}</span>
@@ -417,7 +407,7 @@ function onDelete(row: OrpSetting) {
           <div v-else class="text-muted-foreground mt-2 text-xs">
             {{ geoIPStatus?.message || '尚未导入数据库；地图轮廓和大盘指标仍可使用。' }}
           </div>
-          <div v-if="geoIPStatus?.state === 'ready' && geoIPStatus.sha256" class="text-muted-foreground mt-1 break-all font-mono text-[11px]">
+          <div v-if="geoIPStatus?.state === 'ready' && geoIPStatus.sha256" class="text-muted-foreground orp-mono mt-1 break-all text-xs">
             SHA-256：{{ geoIPStatus.sha256 }}
           </div>
           <p class="text-muted-foreground mt-2 text-xs">
@@ -439,7 +429,7 @@ function onDelete(row: OrpSetting) {
         </div>
       </div>
     </section>
-    <div class="bg-card mb-3 rounded-lg border border-border p-3">
+    <div class="bg-card mb-6 rounded-lg border border-border p-4">
       <div class="flex items-center justify-between gap-3">
         <span class="shrink-0 text-sm font-medium">配置分组</span>
         <Button v-if="canManageGroups" size="small" @click="onManageGroups">
@@ -449,7 +439,7 @@ function onDelete(row: OrpSetting) {
       </div>
       <nav
         aria-label="配置分组导航"
-        class="-mx-1 mt-3 flex gap-1 overflow-x-auto px-1 pb-1"
+        class="mt-3 flex gap-2 overflow-x-auto pb-1"
       >
         <button
           v-for="item in navigationGroups"
@@ -458,7 +448,7 @@ function onDelete(row: OrpSetting) {
           class="inline-flex h-9 shrink-0 items-center gap-2 rounded-md border px-3 text-sm transition-colors"
           :class="
             activeGroup === item.value
-              ? 'border-primary bg-primary text-primary-foreground shadow-sm'
+              ? 'border-primary bg-primary text-primary-foreground'
               : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
           "
           type="button"
@@ -467,7 +457,7 @@ function onDelete(row: OrpSetting) {
           <span>{{ item.name }}</span>
           <span
             v-if="item.custom"
-            class="rounded bg-purple-100 px-1.5 py-0.5 text-[10px] leading-none text-purple-700 dark:bg-purple-950 dark:text-purple-300"
+            class="rounded bg-muted px-1.5 py-0.5 text-xs leading-none text-muted-foreground"
           >
             自定义
           </span>
@@ -476,40 +466,37 @@ function onDelete(row: OrpSetting) {
     </div>
     <Grid table-title="配置项列表">
       <template #toolbar-tools>
-        <Button
-          v-if="canManageGroups"
-          :disabled="selectedRows.length === 0"
-          class="mr-2"
-          size="small"
-          @click="onBatchMove"
-        >
-          批量移动分组{{ selectedRows.length > 0 ? `（${selectedRows.length}）` : '' }}
-        </Button>
-        <Button v-access:code="'orp:config:write'" type="primary" @click="onCreate">新增配置</Button>
+        <div class="flex items-center gap-2">
+          <Button
+            v-if="canManageGroups"
+            :disabled="selectedRows.length === 0"
+            size="small"
+            @click="onBatchMove"
+          >
+            批量移动分组{{ selectedRows.length > 0 ? `（${selectedRows.length}）` : '' }}
+          </Button>
+          <Button v-access:code="'orp:config:write'" type="primary" @click="onCreate">新增配置</Button>
+        </div>
       </template>
       <template #key="{ row }">
         <span class="inline-flex items-center gap-1.5">
-          <span class="font-mono text-xs">{{ row.key }}</span>
-          <Tag v-if="row.runtimeManaged" color="geekblue" class="text-[10px]">运行配置</Tag>
+          <span class="orp-mono text-xs">{{ row.key }}</span>
+          <Tag v-if="row.runtimeManaged" class="text-xs">运行配置</Tag>
         </span>
       </template>
       <template #source="{ row }">
         <Tooltip v-if="row.runtimeManaged" :title="`${row.envKey} 优先级高于数据库值；${row.restartRequired ? '修改后重启控制面生效' : '运行时读取配置'}`">
-          <Tag :color="row.effectiveSource === 'environment' ? 'orange' : row.effectiveSource === 'database' ? 'blue' : 'default'">
+          <span class="text-muted-foreground text-xs">
             {{ row.effectiveSource === 'environment' ? '环境变量' : row.effectiveSource === 'database' ? '数据库' : '默认值' }}
-          </Tag>
+          </span>
         </Tooltip>
         <span v-else class="text-muted-foreground text-xs">—</span>
       </template>
       <template #group="{ row }">
-        <Tag :color="groupColor(row.group)" class="text-xs">
-          {{ row.group }}
-        </Tag>
+        <Tag class="text-xs">{{ row.group }}</Tag>
       </template>
       <template #type="{ row }">
-        <Tag :color="TYPE_META[row.type]?.color ?? 'default'" class="text-xs">
-          {{ TYPE_META[row.type]?.label ?? row.type }}
-        </Tag>
+        <Tag class="text-xs">{{ TYPE_META[row.type]?.label ?? row.type }}</Tag>
       </template>
       <template #value="{ row }">
         <Tooltip
@@ -517,22 +504,23 @@ function onDelete(row: OrpSetting) {
           :title="row.runtimeManaged && row.effectiveSource === 'environment' ? `敏感值已脱敏。当前运行值来自 ${row.envKey} 环境变量；表格值对应数据库存储项。` : '敏感信息已脱敏展示，编辑时可查看明文'"
         >
           <span class="inline-flex items-center gap-1">
-            <span class="font-mono text-xs">{{ row.value }}</span>
-            <Tag class="text-xs" color="red">敏感</Tag>
+            <span class="orp-mono text-xs">{{ row.value }}</span>
+            <Tag class="text-xs" color="error">敏感</Tag>
           </span>
         </Tooltip>
         <Tooltip v-else-if="row.runtimeManaged && row.effectiveSource === 'environment'" :title="`当前运行值来自 ${row.envKey} 环境变量；下方显示数据库存储项。`">
-          <span class="block max-w-[280px] truncate font-mono text-xs" :title="row.value">{{ row.value }}</span>
+          <span class="orp-mono block max-w-72 truncate text-xs" :title="row.value">{{ row.value }}</span>
         </Tooltip>
-        <span v-else class="block max-w-[280px] truncate font-mono text-xs" :title="row.value">{{ row.value }}</span>
+        <span v-else class="orp-mono block max-w-72 truncate text-xs" :title="row.value">{{ row.value }}</span>
       </template>
       <template #status="{ row }">
         <Popconfirm
           v-access:code="'orp:config:write'"
+          :ok-button-props="{ loading: togglingId === row.id }"
           :title="
             row.status === 'enabled'
-              ? `确认禁用「${row.name}」？禁用后回退到默认值或环境变量`
-              : `确认启用「${row.name}」？运行配置需重启控制面后生效`
+              ? `停用「${row.name}」后回退到默认值或环境变量`
+              : `启用「${row.name}」${row.restartRequired ? '，运行配置需重启控制面后生效' : ''}`
           "
           ok-text="确认"
           cancel-text="取消"
@@ -542,7 +530,7 @@ function onDelete(row: OrpSetting) {
             :checked="row.status === 'enabled'"
             checked-children="启用"
             size="small"
-            un-checked-children="禁用"
+            un-checked-children="停用"
           />
         </Popconfirm>
       </template>
@@ -558,9 +546,9 @@ function onDelete(row: OrpSetting) {
     <AntModal
       v-model:open="batchMoveOpen"
       :confirm-loading="batchMoving"
+      :width="MODAL_WIDTH.sm"
       ok-text="确认移动"
       title="批量移动至分组"
-      width="480px"
       @ok="onBatchMoveOk"
     >
       <div class="space-y-3 py-2">

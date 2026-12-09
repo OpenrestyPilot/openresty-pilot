@@ -89,7 +89,7 @@ func (s *Server) orpLogEvents(w http.ResponseWriter, r *http.Request) {
 			}
 		case <-authCheck.C:
 			roles, err := s.accountRoles(r, user)
-			if usernameFromToken(authorization) != user || err != nil || !accountHasPermission(roles, "orp:read") {
+			if usernameFromToken(authorization) != user || err != nil || !accountHasPermission(roles, "orp:read") || !s.validateSession(r) {
 				_, _ = fmt.Fprint(w, "event: log-auth-error\ndata: {}\n\n")
 				flusher.Flush()
 				return

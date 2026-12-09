@@ -75,6 +75,7 @@ func StartDashboardSnapshotWorker(ctx context.Context, database *sql.DB, client 
 	}
 	for range 2 {
 		go func() {
+			defer recoverGoroutine("dashboard-snapshot-worker")
 			for ctx.Err() == nil {
 				item, err := client.BLPop(ctx, 2*time.Second, dashboardRefreshQueue).Result()
 				if err != nil {
@@ -189,14 +190,21 @@ func (s *Server) orpDashboardEvents(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-ticker.C:
-			if usernameFromToken(authorization) != user {
-				writeDashboardStreamError(w, errDashboardStreamUnauthorized)
+			if usernameFromToken(authorization) != user || !s.validateSession(r) {
+				// 这里只说明「本次连接上的会话校验没通过」，并不等于令牌已失效：
+				// 令牌失效时下一次重连会在 orpIdentity 处拿到 401。
+				// 若直接下发 auth-error 帧，前端会立刻登出，把一次瞬时校验失败放大成掉线。
+				log.Printf("dashboard stream session check failed: user=%s tokenUser=%s sessionValid=%v", user, usernameFromToken(authorization), s.validateSession(r))
+				writeDashboardStreamError(w, errors.New("dashboard stream session check failed"))
 				flusher.Flush()
 				return
 			}
 			roles, err := s.accountRoles(r, user)
 			if err != nil || !accountHasPermission(roles, "orp:read") {
-				writeDashboardStreamError(w, errDashboardStreamUnauthorized)
+				// 角色/权限读取失败不等于登录失效：下发普通错误帧让前端提示并重试，
+				// 真正的令牌失效会由下一次重连在 orpIdentity 处以 401 体现。
+				log.Printf("dashboard stream permission check failed: user=%s err=%v", user, err)
+				writeDashboardStreamError(w, errors.New("dashboard stream permission check failed"))
 				flusher.Flush()
 				return
 			}
@@ -504,7 +512,9 @@ func buildDashboardSnapshotMode(ctx context.Context, database *sql.DB, query, us
 		recorder := httptest.NewRecorder()
 		handler(recorder, request)
 		if recorder.Code == http.StatusUnauthorized || recorder.Code == http.StatusForbidden {
-			return nil, errDashboardStreamUnauthorized
+			// 内部快照调用用的是本地合成令牌，不应该把它当成「用户登录失效」；
+			// 一旦这样映射，前端每收到一帧都会提示登录失效，而真实会话其实还好。
+			return nil, fmt.Errorf("dashboard snapshot internal status %d", recorder.Code)
 		}
 		if recorder.Code != http.StatusOK {
 			return nil, fmt.Errorf("dashboard snapshot returned HTTP %d", recorder.Code)

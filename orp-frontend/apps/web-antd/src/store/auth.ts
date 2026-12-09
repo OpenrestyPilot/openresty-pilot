@@ -10,8 +10,16 @@ import { resetAllStores, useAccessStore, useUserStore } from '@vben/stores';
 import { notification } from 'ant-design-vue';
 import { defineStore } from 'pinia';
 
-import { getAccessCodesApi, getUserInfoApi, loginApi, logoutApi } from '#/api';
+import {
+  getAccessCodesApi,
+  getCaptchaChallengeApi,
+  getUserInfoApi,
+  heartbeatSessionApi,
+  loginApi,
+  logoutApi,
+} from '#/api';
 import { $t } from '#/locales';
+import { resolveLoginRedirect } from '#/utils/redirect';
 import { useOtpStore } from './otp';
 
 export const useAuthStore = defineStore('auth', () => {
@@ -35,11 +43,21 @@ export const useAuthStore = defineStore('auth', () => {
     let userInfo: null | UserInfo = null;
     try {
       loginLoading.value = true;
-      const { accessToken } = await loginApi(params);
+      // 表单里出现 captcha 字段说明服务端开启了验证码：先用滑块校验结果换取
+      // 服务端签发的一次性票据，再连同登录参数一起提交。
+      const loginParams: Recordable<any> = { ...params };
+      if (loginParams.captcha !== undefined) {
+        const challenge = await getCaptchaChallengeApi();
+        loginParams.captchaTicket = challenge.ticket;
+        delete loginParams.captcha;
+      }
+      const { accessToken, previousLoginAt, previousLoginIP } =
+        await loginApi(loginParams);
 
       // 如果成功获取到 accessToken
       if (accessToken) {
         accessStore.setAccessToken(accessToken);
+        await heartbeatSessionApi();
 
         // 获取用户信息并存储到 accessStore 中
         const [fetchUserInfoResult, accessCodes] = await Promise.all([
@@ -52,19 +70,30 @@ export const useAuthStore = defineStore('auth', () => {
         userStore.setUserInfo(userInfo);
         accessStore.setAccessCodes(accessCodes);
 
-        if (accessStore.loginExpired) {
+        // 登录过期标记可能残留在本地存储，且过期重登时不需要跳转；
+        // 但若当前就在登录页，必须跳转，否则表现为「登录成功却仍停在登录页」。
+        const expiredFlag = accessStore.loginExpired;
+        // 登录成功后的落点：优先回跳拦截前的原始页面，其次用户首页。
+        const redirectTarget = resolveLoginRedirect(
+          router.currentRoute.value.query?.redirect,
+          {
+            fallback: userInfo.homePath || preferences.app.defaultHomePath,
+            loginPath: LOGIN_PATH,
+          },
+        );
+        if (expiredFlag) {
           accessStore.setLoginExpired(false);
-        } else {
-          onSuccess
-            ? await onSuccess?.()
-            : await router.push(
-                userInfo.homePath || preferences.app.defaultHomePath,
-              );
+        }
+        const onLoginRoute = router.currentRoute.value.path === LOGIN_PATH;
+        if (onSuccess) {
+          await onSuccess?.();
+        } else if (onLoginRoute || !expiredFlag) {
+          await router.push(redirectTarget);
         }
 
         if (userInfo?.realName) {
           notification.success({
-            description: `${$t('authentication.loginSuccessDesc')}:${userInfo?.realName}`,
+            description: `${$t('authentication.loginSuccessDesc')}:${userInfo?.realName}${previousLoginAt ? ` · 上次登录：${previousLoginAt}${previousLoginIP ? ` · IP：${previousLoginIP}` : ''}` : ' · 首次登录'}`,
             duration: 3,
             message: $t('authentication.loginSuccess'),
           });
@@ -106,10 +135,9 @@ export const useAuthStore = defineStore('auth', () => {
     accessStore.setLoginExpired(false);
 
     // 已经在登录页时不能再带 redirect：此时 currentRoute.fullPath 就是登录页本身，
-    // 再编码一层会得到「登录页?redirect=编码后的登录页」，下一次又在这个基础上再包一层，
-    // 反复登出会让 URL 逐跳变长，且没有上限。
+    // 会把登录页当成回跳目标，反复登出还会让 URL 逐跳变长。
     // On the login page the current route is the login page itself, so carrying it as
-    // `redirect` would nest one more encoded layer on every repeat.
+    // `redirect` would point the next login straight back at the login page.
     const currentRoute = router.currentRoute.value;
     const alreadyOnLogin = currentRoute.path === LOGIN_PATH;
 
@@ -117,9 +145,7 @@ export const useAuthStore = defineStore('auth', () => {
     await router.replace({
       path: LOGIN_PATH,
       query:
-        redirect && !alreadyOnLogin
-          ? { redirect: encodeURIComponent(currentRoute.fullPath) }
-          : {},
+        redirect && !alreadyOnLogin ? { redirect: currentRoute.fullPath } : {},
     });
   }
 

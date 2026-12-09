@@ -91,7 +91,10 @@ func StartKafkaLogConsumer(ctx context.Context, db *sql.DB, config KafkaLogConfi
 		log.Printf("Kafka log consumer disabled: topic or consumer group is empty")
 		return
 	}
-	go runKafkaLogConsumer(ctx, db, config)
+	go func() {
+		defer recoverGoroutine("kafka-log-consumer")
+		runKafkaLogConsumer(ctx, db, config)
+	}()
 }
 
 func runKafkaLogConsumer(ctx context.Context, db *sql.DB, config KafkaLogConfig) {
