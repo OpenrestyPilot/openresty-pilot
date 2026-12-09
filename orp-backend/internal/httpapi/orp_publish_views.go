@@ -100,10 +100,10 @@ func (s *Server) orpPublishSummary(w http.ResponseWriter, r *http.Request) {
 		}
 		if !pending {
 			lastChange = last.FinishedAt.Format("2006-01-02 15:04:05")
-			current, _, err := s.currentCenterRelease(r.Context(), node, centerID, last.ReleaseUUID)
+			current, _, err := s.currentNodeRelease(r.Context(), node, centerID, last.ReleaseUUID)
 			pending = err != nil || current.Digest != last.Digest
 			if !pending {
-				observed, err := observedDemoRelease(r.Context(), node)
+				observed, err := s.observedNodeRelease(r.Context(), node)
 				pending = err != nil || observed != last.ReleaseUUID
 			}
 		}
@@ -181,14 +181,18 @@ func (s *Server) orpPublishDiff(w http.ResponseWriter, r *http.Request) {
 		orpFailure(w, 404, err.Error())
 		return
 	}
-	if !s.publishNodesWithinScope(r, usernameFromToken(r.Header.Get("Authorization")), nodes) {
+	if !s.publishNodesWithinScope(r, s.authenticatedUsername(r), nodes) {
 		orpFailure(w, http.StatusForbidden, "无权查看该节点所属中心")
 		return
 	}
 	node := nodes[nodeID]
-	if err := demoNodeReady(r.Context(), node); err != nil {
+	if err := s.nodePublishReady(r.Context(), node); err != nil {
 		orpFailure(w, 409, err.Error())
 		return
+	}
+	agentNode := false
+	if _, targetErr := targetForNode(node); targetErr != nil {
+		agentNode = nodeHasAgent(node)
 	}
 	centerID, _ := resourceNumber(node["centerId"])
 	last, err := s.lastPublishedNode(r.Context(), nodeID)
@@ -204,7 +208,7 @@ func (s *Server) orpPublishDiff(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		baselineSnapshot = &baseline
-		observed, probeErr := observedDemoRelease(r.Context(), node)
+		observed, probeErr := s.observedNodeRelease(r.Context(), node)
 		if probeErr != nil || observed != last.ReleaseUUID {
 			orpFailure(w, 409, "节点实际运行版本与发布记录不一致，请检查节点")
 			return
@@ -212,61 +216,129 @@ func (s *Server) orpPublishDiff(w http.ResponseWriter, r *http.Request) {
 		lastPublishedAt = last.FinishedAt.Format("2006-01-02 15:04:05")
 		version = last.BatchID + 1
 		releaseID = last.ReleaseUUID
-		target, _ := targetForNode(node)
-		root, pathErr := demoReleaseRoot(target)
-		if pathErr != nil {
-			orpFailure(w, 500, pathErr.Error())
-			return
+		if agentNode {
+			// Agent nodes keep the published artifact in the control plane;
+			// the last successful config_text is exactly what they run.
+			runningText = last.Config
+		} else {
+			target, _ := targetForNode(node)
+			root, pathErr := demoReleaseRoot(target)
+			if pathErr != nil {
+				orpFailure(w, 500, pathErr.Error())
+				return
+			}
+			content, readErr := os.ReadFile(filepath.Join(root, "candidates", last.ReleaseUUID, "nginx.conf"))
+			if readErr != nil {
+				orpFailure(w, 500, "读取节点当前制品失败")
+				return
+			}
+			runningText = string(content)
 		}
-		content, readErr := os.ReadFile(filepath.Join(root, "candidates", last.ReleaseUUID, "nginx.conf"))
-		if readErr != nil {
-			orpFailure(w, 500, "读取节点当前制品失败")
-			return
-		}
-		runningText = string(content)
 	} else if errors.Is(err, sql.ErrNoRows) {
-		target, _ := targetForNode(node)
-		root, pathErr := demoReleaseRoot(target)
-		if pathErr != nil {
-			orpFailure(w, 500, pathErr.Error())
-			return
+		if agentNode {
+			runningText = ""
+		} else {
+			target, _ := targetForNode(node)
+			root, pathErr := demoReleaseRoot(target)
+			if pathErr != nil {
+				orpFailure(w, 500, pathErr.Error())
+				return
+			}
+			content, readErr := os.ReadFile(filepath.Join(root, "bootstrap", "nginx.conf"))
+			if readErr != nil {
+				orpFailure(w, 500, "读取节点初始配置失败")
+				return
+			}
+			runningText = string(content)
 		}
-		content, readErr := os.ReadFile(filepath.Join(root, "bootstrap", "nginx.conf"))
-		if readErr != nil {
-			orpFailure(w, 500, "读取节点初始配置失败")
-			return
-		}
-		runningText = string(content)
 	} else {
 		orpFailure(w, 500, "读取节点发布记录失败")
 		return
 	}
-	current, currentSnapshot, err := s.currentCenterRelease(r.Context(), node, centerID, releaseID)
+	current, currentSnapshot, err := s.currentNodeRelease(r.Context(), node, centerID, releaseID)
 	if err != nil {
 		orpFailure(w, 409, err.Error())
 		return
 	}
-	lines, addCount, delCount := publishTextDiff(runningText, current.Config)
+	ignoreRaw := strings.ToLower(r.URL.Query().Get("ignore"))
+	opts := diffOptions{
+		IgnoreComments:   strings.Contains(ignoreRaw, "comments"),
+		IgnoreWhitespace: strings.Contains(ignoreRaw, "whitespace"),
+	}
+	lines, addCount, delCount := publishTextDiffWithOptions(runningText, current.Config, opts)
 	resourceDiff := []map[string]any{}
 	if baselineSnapshot != nil {
 		resourceDiff = semanticReleaseDiff(*baselineSnapshot, currentSnapshot)
 	}
 	events := s.publishEvents(r.Context(), centerID, lastPublishedAt)
-	orpReply(w, 200, map[string]any{"centerId": centerID, "centerName": s.publishCenterName(r.Context(), centerID), "node": map[string]any{"id": nodeID, "name": node["name"], "host": node["host"], "status": node["status"]}, "version": version, "lastPublishedAt": lastPublishedAt, "runningText": runningText, "expectedText": current.Config, "diff": lines, "addCount": addCount, "delCount": delCount, "resourceDiffAvailable": baselineSnapshot != nil, "resourceDiff": resourceDiff, "events": events})
+	orpReply(w, 200, map[string]any{"centerId": centerID, "centerName": s.publishCenterName(r.Context(), centerID), "node": map[string]any{"id": nodeID, "name": node["name"], "host": node["host"], "status": node["status"]}, "version": version, "lastPublishedAt": lastPublishedAt, "runningText": runningText, "expectedText": current.Config, "diff": lines, "addCount": addCount, "delCount": delCount, "segments": current.Segments, "ignore": map[string]any{"comments": opts.IgnoreComments, "whitespace": opts.IgnoreWhitespace}, "resourceDiffAvailable": baselineSnapshot != nil, "resourceDiff": resourceDiff, "events": events})
+}
+
+// diffOptions 控制比对时的噪音过滤：默认不过滤，保持既有判定口径。
+type diffOptions struct {
+	IgnoreComments   bool
+	IgnoreWhitespace bool
 }
 
 func publishTextDiff(before, after string) ([]map[string]any, int, int) {
-	a, b := strings.Split(strings.TrimSuffix(before, "\n"), "\n"), strings.Split(strings.TrimSuffix(after, "\n"), "\n")
-	if len(a)*len(b) > 2000000 {
-		return []map[string]any{{"t": -1, "s": before}, {"t": 1, "s": after}}, len(b), len(a)
+	return publishTextDiffWithOptions(before, after, diffOptions{})
+}
+
+func diffLineKey(line string, opts diffOptions) string {
+	line = strings.TrimSuffix(line, "\r")
+	if opts.IgnoreWhitespace {
+		return strings.Join(strings.Fields(line), " ")
 	}
-	dp := make([][]int, len(a)+1)
+	return line
+}
+
+func isCommentLine(line string) bool {
+	return strings.HasPrefix(strings.TrimSpace(line), "#")
+}
+
+type diffEntry struct {
+	key  string
+	side int
+	text string
+	t    int
+}
+
+// publishTextDiffWithOptions 在原有行级比对基础上支持忽略空白/注释，并把
+// "只是位置变了"的成对增删识别为移动，避免顺序调整被算成一增一删。
+func publishTextDiffWithOptions(before, after string, opts diffOptions) ([]map[string]any, int, int) {
+	rawA := strings.Split(strings.TrimSuffix(before, "\n"), "\n")
+	rawB := strings.Split(strings.TrimSuffix(after, "\n"), "\n")
+	if len(rawA)*len(rawB) > 2000000 {
+		return []map[string]any{{"t": -1, "s": before}, {"t": 1, "s": after}}, len(rawB), len(rawA)
+	}
+	idxA, idxB := make([]int, 0, len(rawA)), make([]int, 0, len(rawB))
+	for i, line := range rawA {
+		if opts.IgnoreComments && isCommentLine(line) {
+			continue
+		}
+		idxA = append(idxA, i)
+	}
+	for j, line := range rawB {
+		if opts.IgnoreComments && isCommentLine(line) {
+			continue
+		}
+		idxB = append(idxB, j)
+	}
+	aKey := make([]string, len(idxA))
+	for k, i := range idxA {
+		aKey[k] = diffLineKey(rawA[i], opts)
+	}
+	bKey := make([]string, len(idxB))
+	for k, j := range idxB {
+		bKey[k] = diffLineKey(rawB[j], opts)
+	}
+	dp := make([][]int, len(aKey)+1)
 	for i := range dp {
-		dp[i] = make([]int, len(b)+1)
+		dp[i] = make([]int, len(bKey)+1)
 	}
-	for i := len(a) - 1; i >= 0; i-- {
-		for j := len(b) - 1; j >= 0; j-- {
-			if a[i] == b[j] {
+	for i := len(aKey) - 1; i >= 0; i-- {
+		for j := len(bKey) - 1; j >= 0; j-- {
+			if aKey[i] == bKey[j] {
 				dp[i][j] = dp[i+1][j+1] + 1
 			} else if dp[i+1][j] > dp[i][j+1] {
 				dp[i][j] = dp[i+1][j]
@@ -275,18 +347,53 @@ func publishTextDiff(before, after string) ([]map[string]any, int, int) {
 			}
 		}
 	}
-	lines := []map[string]any{}
-	i, j, added, deleted := 0, 0, 0, 0
-	for i < len(a) || j < len(b) {
-		if i < len(a) && j < len(b) && a[i] == b[j] {
-			lines = append(lines, map[string]any{"t": 0, "s": a[i]})
+	entries := []diffEntry{}
+	i, j := 0, 0
+	for i < len(aKey) || j < len(bKey) {
+		switch {
+		case i < len(aKey) && j < len(bKey) && aKey[i] == bKey[j]:
+			entries = append(entries, diffEntry{key: aKey[i], side: 0, text: rawA[idxA[i]], t: 0})
 			i, j = i+1, j+1
-		} else if j < len(b) && (i == len(a) || dp[i][j+1] >= dp[i+1][j]) {
-			lines = append(lines, map[string]any{"t": 1, "s": b[j]})
-			j, added = j+1, added+1
-		} else {
-			lines = append(lines, map[string]any{"t": -1, "s": a[i]})
-			i, deleted = i+1, deleted+1
+		case j < len(bKey) && (i == len(aKey) || dp[i][j+1] >= dp[i+1][j]):
+			entries = append(entries, diffEntry{key: bKey[j], side: 1, text: rawB[idxB[j]], t: 1})
+			j++
+		default:
+			entries = append(entries, diffEntry{key: aKey[i], side: -1, text: rawA[idxA[i]], t: -1})
+			i++
+		}
+	}
+	// 同一行只是换了位置：把成对的一删一增标成"移动"，不计入增删行数。
+	addedByKey := map[string][]int{}
+	removedByKey := map[string][]int{}
+	for ix, entry := range entries {
+		switch entry.side {
+		case 1:
+			addedByKey[entry.key] = append(addedByKey[entry.key], ix)
+		case -1:
+			removedByKey[entry.key] = append(removedByKey[entry.key], ix)
+		}
+	}
+	moved := map[int]bool{}
+	for key, removed := range removedByKey {
+		added := addedByKey[key]
+		for k := 0; k < len(removed) && k < len(added); k++ {
+			moved[removed[k]] = true
+			moved[added[k]] = true
+		}
+	}
+	lines := make([]map[string]any, 0, len(entries))
+	added, deleted := 0, 0
+	for ix, entry := range entries {
+		if moved[ix] {
+			lines = append(lines, map[string]any{"t": 0, "s": entry.text, "moved": true})
+			continue
+		}
+		lines = append(lines, map[string]any{"t": entry.t, "s": entry.text})
+		switch entry.t {
+		case 1:
+			added++
+		case -1:
+			deleted++
 		}
 	}
 	return lines, added, deleted

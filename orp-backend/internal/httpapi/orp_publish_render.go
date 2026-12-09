@@ -22,6 +22,38 @@ type orpRelease struct {
 	Config    string            `json:"config"`
 	Files     map[string]string `json:"files"`
 	Digest    string            `json:"digest"`
+	// Segments 记录每条配置行来自哪个资源，供比对页显示来源并可点击回跳。
+	Segments []lineSegment `json:"segments,omitempty"`
+}
+
+// lineSegment 是渲染产物中一段连续行的归属区间（1 基、含首含尾）。
+type lineSegment struct {
+	ID    int64  `json:"id"`
+	Kind  string `json:"kind"`
+	Name  string `json:"name"`
+	Start int    `json:"start"`
+	End   int    `json:"end"`
+}
+
+// builderLineNo 返回下一个写入位置所在的行号。
+func builderLineNo(b *strings.Builder) int {
+	return strings.Count(b.String(), "\n") + 1
+}
+
+// builderLastLineNo 返回已写入内容的最后一行的行号。
+func builderLastLineNo(b *strings.Builder) int {
+	return strings.Count(b.String(), "\n")
+}
+
+// segmentName 取站点在比对页展示的名字：没有名称时退回域名/端口。
+func segmentName(document orpDocument) string {
+	if name := strings.TrimSpace(toString(document["name"])); name != "" {
+		return name
+	}
+	if domain := strings.TrimSpace(toString(document["domain"])); domain != "" {
+		return domain
+	}
+	return fmt.Sprintf("端口 %d", documentInt64(document, "port"))
 }
 
 var nginxName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
@@ -116,7 +148,7 @@ func resourcePort(value any) (string, error) {
 }
 
 func loadReleaseInput(tx *sql.Tx, centerID int64) (map[string][]orpDocument, map[string]any, error) {
-	kinds := []string{"upstream-groups", "http-listeners", "stream-services", "dns-resolvers", "certificates"}
+	kinds := []string{"upstream-groups", "http-listeners", "stream-services", "dns-resolvers", "certificates", "rate-profiles"}
 	resources := make(map[string][]orpDocument, len(kinds))
 	for _, kind := range kinds {
 		rows, err := tx.Query("SELECT id,document FROM orp_resource WHERE kind=? ORDER BY id", kind)
@@ -208,12 +240,10 @@ func renderReleaseForTargetWithPortOffset(centerID int64, releaseID string, reso
 	release := orpRelease{CenterID: centerID, ReleaseID: releaseID, Files: map[string]string{}}
 	var b strings.Builder
 	b.WriteString("worker_processes auto;\nerror_log /dev/stderr notice;\npid /var/run/nginx.pid;\n")
-	b.WriteString("env RUNTIME_CONTROL_PLANE_URL;\nenv RUNTIME_CENTER_ID;\nenv RUNTIME_POLL_INTERVAL_SECONDS;\n")
 	b.WriteString("events { worker_connections 1024; }\nhttp {\n")
 	b.WriteString("  include /usr/local/openresty/nginx/conf/mime.types;\n  default_type application/octet-stream;\n")
 	b.WriteString("  lua_package_path \"/usr/local/openresty/lualib/?.lua;/etc/openresty/lua/?.lua;;\";\n")
 	b.WriteString("  lua_package_cpath \"/usr/local/openresty/lualib/?.so;;\";\n")
-	b.WriteString("  lua_shared_dict runtime_configuration 10m;\n  init_worker_by_lua_block { require(\"runtime\").start() }\n")
 	b.WriteString("  log_format orp_http_access escape=json '{\"ts\":\"$time_iso8601\",\"status\":$status,\"rt\":$request_time,\"host\":\"$host\",\"remoteAddr\":\"$remote_addr\",\"uri\":\"$request_uri\",\"bytes\":$body_bytes_sent,\"requestBytes\":$request_length}';\n")
 	// The demo node exposes the active release from a worker response. A
 	// successful reload command alone only proves that a signal was sent.
@@ -221,8 +251,6 @@ func renderReleaseForTargetWithPortOffset(centerID int64, releaseID string, reso
 	b.WriteString("    location = /__orp/release { default_type text/plain; return 200 \"" + releaseID + "\"; }\n")
 	b.WriteString("    location = /__orp/status { access_log off; stub_status; }\n")
 	b.WriteString("    location = /health { default_type application/json; return 200 '{\"status\":\"UP\",\"service\":\"openresty\"}'; }\n")
-	b.WriteString("    location = /runtime/status { default_type application/json; content_by_lua_block { ngx.say(require(\"cjson\").encode(require(\"runtime\").status())) } }\n")
-	b.WriteString("    location = /runtime/logs { default_type application/json; content_by_lua_block { require(\"logs\").read() } }\n")
 	b.WriteString("  }\n")
 	if err := releaseDirectives(&b, "  ", singletons["http-directives"]); err != nil {
 		return release, err
@@ -244,14 +272,64 @@ func renderReleaseForTargetWithPortOffset(centerID int64, releaseID string, reso
 		}
 	}
 	for _, listener := range resources["http-listeners"] {
-		if err := renderRateLimitZones(&b, listener); err != nil {
+		if err := renderRateLimitZones(&b, listener, resources["rate-profiles"]); err != nil {
 			return release, err
 		}
 	}
-	for _, listener := range resources["http-listeners"] {
-		if err := renderHTTPServer(&b, listener, releaseID, resources["certificates"], globalErrorPages, release.Files, portOffset); err != nil {
+	listeners := resources["http-listeners"]
+	var prelude strings.Builder
+	for _, listener := range listeners {
+		lines, err := renderListenerPrelude(listener)
+		if err != nil {
 			return release, err
 		}
+		prelude.WriteString(lines)
+	}
+	if needsGeoIP2(listeners) {
+		b.WriteString(geoIP2Declaration())
+	}
+	b.WriteString(prelude.String())
+	domainlessOrder := []string{}
+	domainless := map[string][]orpDocument{}
+	for _, listener := range listeners {
+		if strings.TrimSpace(toString(listener["domain"])) != "" {
+			start := builderLineNo(&b)
+			if err := renderHTTPServer(&b, listener, releaseID, resources["certificates"], globalErrorPages, release.Files, resources["rate-profiles"], portOffset); err != nil {
+				return release, err
+			}
+			release.Segments = append(release.Segments, lineSegment{
+				ID: documentInt64(listener, "id"), Kind: "http-listeners", Name: segmentName(listener),
+				Start: start, End: builderLastLineNo(&b),
+			})
+			continue
+		}
+		port, err := resourcePort(listener["port"])
+		if err != nil {
+			return release, err
+		}
+		if _, exists := domainless[port]; !exists {
+			domainlessOrder = append(domainlessOrder, port)
+		}
+		domainless[port] = append(domainless[port], listener)
+	}
+	for _, port := range domainlessOrder {
+		start := builderLineNo(&b)
+		if err := renderDefaultServer(&b, domainless[port], releaseID, resources["certificates"], release.Files, portOffset); err != nil {
+			return release, err
+		}
+		members := domainless[port]
+		segment := lineSegment{Kind: "http-listeners", Name: fmt.Sprintf("端口 %s 的默认 server", port), Start: start, End: builderLastLineNo(&b)}
+		if len(members) > 0 {
+			segment.ID = documentInt64(members[0], "id")
+			if name := strings.TrimSpace(toString(members[0]["name"])); name != "" {
+				if len(members) > 1 {
+					segment.Name = fmt.Sprintf("%s 等 %d 个无域名站点", name, len(members))
+				} else {
+					segment.Name = name
+				}
+			}
+		}
+		release.Segments = append(release.Segments, segment)
 	}
 	b.WriteString("}\nstream {\n")
 	b.WriteString("  lua_package_path \"/usr/local/openresty/lualib/?.lua;/etc/openresty/lua/?.lua;;\";\n")
@@ -264,6 +342,7 @@ func renderReleaseForTargetWithPortOffset(centerID int64, releaseID string, reso
 		return release, err
 	}
 	for _, service := range resources["stream-services"] {
+		start := builderLineNo(&b)
 		upstream, err := renderStreamUpstream(&b, service, groups)
 		if err != nil {
 			return release, err
@@ -271,6 +350,10 @@ func renderReleaseForTargetWithPortOffset(centerID int64, releaseID string, reso
 		if err := renderStreamServer(&b, service, upstream, portOffset); err != nil {
 			return release, err
 		}
+		release.Segments = append(release.Segments, lineSegment{
+			ID: documentInt64(service, "id"), Kind: "stream-services", Name: segmentName(service),
+			Start: start, End: builderLastLineNo(&b),
+		})
 	}
 	b.WriteString("}\n")
 	release.Config = b.String()
@@ -290,10 +373,15 @@ func renderReleaseForTargetWithPortOffset(centerID int64, releaseID string, reso
 // renderRateLimitZones declares per-location shared-memory zones in the http
 // context. NGINX zone names are derived from validated listener and route IDs,
 // so user-controlled paths never enter directive identifiers.
-func renderRateLimitZones(b *strings.Builder, listener orpDocument) error {
+func renderRateLimitZones(b *strings.Builder, listener orpDocument, profiles []orpDocument) error {
 	listenerID, err := resourceNumber(listener["id"])
 	if err != nil || listenerID < 1 {
 		return errors.New("HTTP 监听 ID 无效")
+	}
+	if ratePerSecond, _, _, err := listenerRateLimit(listener, profiles); err != nil {
+		return err
+	} else if ratePerSecond > 0 {
+		b.WriteString(fmt.Sprintf("  limit_req_zone $binary_remote_addr zone=orp_site_rate_%d:10m rate=%sr/s;\n", listenerID, rateLimitString(ratePerSecond)))
 	}
 	routes, _ := listener["routes"].([]any)
 	for _, value := range routes {
@@ -450,7 +538,7 @@ func renderUpstream(b *strings.Builder, group orpDocument, stream bool) error {
 	return nil
 }
 
-func renderHTTPServer(b *strings.Builder, listener orpDocument, releaseID string, certificates []orpDocument, globalErrorPages map[string]string, files map[string]string, portOffset int) error {
+func renderHTTPServer(b *strings.Builder, listener orpDocument, releaseID string, certificates []orpDocument, globalErrorPages map[string]string, files map[string]string, profiles []orpDocument, portOffset int) error {
 	listenerID, err := resourceNumber(listener["id"])
 	if err != nil || listenerID < 1 {
 		return errors.New("HTTP 监听 ID 无效")
@@ -462,6 +550,10 @@ func renderHTTPServer(b *strings.Builder, listener orpDocument, releaseID string
 	port, err = offsetReleasePort(port, portOffset)
 	if err != nil {
 		return err
+	}
+	if strings.TrimSpace(toString(listener["domain"])) == "" {
+		// 无域名系统需要按端口聚合成缺省 server，渲染器尚未实现该形态。
+		return errors.New("无域名系统需要按端口聚合渲染，当前版本尚未支持：请为该监听填写域名")
 	}
 	domain, err := safeNginxAtom(toString(listener["domain"]))
 	if err != nil {
@@ -550,13 +642,67 @@ func renderHTTPServer(b *strings.Builder, listener orpDocument, releaseID string
 	if err := releaseDirectives(b, "    ", listener["directives"]); err != nil {
 		return err
 	}
-	if err := releaseIPPolicy(b, "    ", listener["ipPolicy"]); err != nil {
+	mode := listenerMode(listener)
+	if mode == listenerModeObserve {
+		// 观察模式求值但不拦截：不输出 allow/deny，只把命中来源写进响应头。
+		if id, err := resourceNumber(listener["id"]); err == nil && id > 0 {
+			b.WriteString(fmt.Sprintf("    add_header X-ORP-Would-Block $orp_observe_%d always;\n", id))
+		}
+	} else {
+		if err := releaseIPPolicy(b, "    ", listener["ipPolicy"]); err != nil {
+			return err
+		}
+	}
+	// 访问时间：拦截模式直接拒绝，观察模式只标记；维护模式统一走维护页，不再叠加时段判断。
+	if mode != listenerModeMaintenance {
+		if err := renderAccessWindowGuard(b, listener, mode); err != nil {
+			return err
+		}
+	}
+	guard := ""
+	if mode == listenerModeMaintenance {
+		if err := writeMaintenanceBlock(b, listener, releaseID, files); err != nil {
+			return err
+		}
+		guard = maintenanceGuard(listener)
+	}
+	if policy, geoErr := listenerGeoPolicy(listener); geoErr != nil {
+		return geoErr
+	} else if policy.Enabled {
+		if mode == listenerModeObserve {
+			b.WriteString(fmt.Sprintf("    add_header X-ORP-Geo-Block $orp_geo_block_%d always;\n", listenerID))
+		} else if mode != listenerModeMaintenance {
+			b.WriteString(fmt.Sprintf("    if ($orp_geo_block_%d = 1) { return 403; }\n", listenerID))
+		}
+	}
+	siteRate, err := siteRateLimitDirective(listener, listenerID, profiles)
+	if err != nil {
 		return err
 	}
+	if apiEntries, apiErr := listenerAPInventory(listener); apiErr != nil {
+		return apiErr
+	} else if len(apiEntries) > 0 {
+		if mode == listenerModeObserve {
+			b.WriteString(fmt.Sprintf("    add_header X-ORP-API-Allow $orp_api_allow_%d always;\n", listenerID))
+		} else if mode != listenerModeMaintenance {
+			b.WriteString(fmt.Sprintf("    if ($orp_api_allow_%d = 0) { return 403; }\n", listenerID))
+		}
+	}
 	routes, _ := listener["routes"].([]any)
+	mountPrefix := strings.TrimSpace(toString(listener["mountPrefix"]))
+	if mountPrefix == "" {
+		mountPrefix = "/"
+	}
 	for _, value := range routes {
 		route, _ := value.(map[string]any)
-		if err := renderLocation(b, route, listenerID); err != nil {
+		// 系统挂载前缀参与拼接：路由路径是相对前缀的，渲染时才合成最终 location。
+		if mountPrefix != "/" {
+			if match := toString(route["matchType"]); match != "" && match != "prefix" && match != "=" {
+				return errors.New("挂载前缀不为根时，正则匹配的路由无法拼接前缀")
+			}
+			route = withMountPrefix(route, mountPrefix)
+		}
+		if err := renderLocation(b, route, listenerID, siteRate, guard); err != nil {
 			return err
 		}
 	}
@@ -737,7 +883,33 @@ func errorPageContentTypePattern(mediaType string) string {
 	return pattern + `(?:\s*\x3b|$)`
 }
 
-func renderLocation(b *strings.Builder, route map[string]any, listenerID int64) error {
+// joinMountPrefix 把系统挂载前缀与路由路径合成最终的 location 路径。
+// 前缀为根时结果等于路径本身，因此存量数据的渲染结果不变。
+func joinMountPrefix(prefix, path string) string {
+	prefix = strings.TrimSpace(prefix)
+	if prefix == "" || prefix == "/" {
+		return path
+	}
+	if path == "" || path == "/" {
+		return prefix
+	}
+	if !strings.HasPrefix(path, "/") {
+		return prefix + "/" + path
+	}
+	return prefix + path
+}
+
+// withMountPrefix 返回带合成路径的路由副本，避免改写候选快照里的原始文档。
+func withMountPrefix(route map[string]any, prefix string) map[string]any {
+	joined := make(map[string]any, len(route)+1)
+	for key, value := range route {
+		joined[key] = value
+	}
+	joined["path"] = joinMountPrefix(prefix, toString(route["path"]))
+	return joined
+}
+
+func renderLocation(b *strings.Builder, route map[string]any, listenerID int64, siteRateLimit string, guard ...string) error {
 	if route == nil {
 		return errors.New("路由格式无效")
 	}
@@ -754,6 +926,11 @@ func renderLocation(b *strings.Builder, route map[string]any, listenerID int64) 
 		b.WriteString(match + " ")
 	}
 	b.WriteString(path + " {\n")
+	for _, line := range guard {
+		if line != "" {
+			b.WriteString(line)
+		}
+	}
 	if rawMethods := route["allowedMethods"]; rawMethods != nil {
 		if err := validateAllowedHTTPMethods(rawMethods); err != nil {
 			return err
@@ -766,6 +943,9 @@ func renderLocation(b *strings.Builder, route map[string]any, listenerID int64) 
 			}
 			b.WriteString("      limit_except " + strings.Join(allowed, " ") + " { deny all; }\n")
 		}
+	}
+	if route["rateLimitEnabled"] != true && siteRateLimit != "" {
+		b.WriteString(siteRateLimit)
 	}
 	if route["rateLimitEnabled"] == true {
 		routeID, err := resourceNumber(route["id"])
@@ -974,4 +1154,48 @@ func sortedReleaseFiles(files map[string]string) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// documentInt64 读取文档里的整数字段，缺失或类型不符时返回 0。
+func documentInt64(document orpDocument, key string) int64 {
+	switch value := document[key].(type) {
+	case json.Number:
+		if parsed, err := value.Int64(); err == nil {
+			return parsed
+		}
+	case float64:
+		return int64(value)
+	case int:
+		return int64(value)
+	case int64:
+		return value
+	case string:
+		if parsed, err := strconv.ParseInt(value, 10, 64); err == nil {
+			return parsed
+		}
+	}
+	return 0
+}
+
+// filterReleaseResourcesForNode 把站点按节点归属裁剪：未绑定节点的站点在整个
+// 中心生效，绑定了 nodeId 的站点只进入该节点的发布内容。
+func filterReleaseResourcesForNode(resources map[string][]orpDocument, nodeID int64) map[string][]orpDocument {
+	if nodeID == 0 {
+		return resources
+	}
+	filtered := make(map[string][]orpDocument, len(resources))
+	for kind, documents := range resources {
+		if kind != "http-listeners" && kind != "stream-services" {
+			filtered[kind] = documents
+			continue
+		}
+		kept := make([]orpDocument, 0, len(documents))
+		for _, document := range documents {
+			if bound := documentInt64(document, "nodeId"); bound == 0 || bound == nodeID {
+				kept = append(kept, document)
+			}
+		}
+		filtered[kind] = kept
+	}
+	return filtered
 }

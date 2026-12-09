@@ -92,12 +92,18 @@ type validationLease struct {
 	snapshot                                        []byte
 }
 
-const validationLeaseDuration = 3 * time.Minute
+// Agent validation includes several HTTPS round trips (heartbeat, task claim,
+// artifact fetch, and result delivery). Public cross-region links can take
+// longer than the former 45-second lease even when the Agent eventually
+// completes successfully.
+const validationLeaseDuration = 6 * time.Minute
+const validationJobLeaseDuration = 7 * time.Minute
 
 // StartCandidateValidationWorker starts MySQL-backed job recovery and dispatch.
 // When no executor is provided, the dispatcher records an explicit blocker.
 func StartCandidateValidationWorker(ctx context.Context, db *sql.DB, executor CandidateValidationExecutor) {
 	go func() {
+		defer recoverGoroutine("candidate-validation-worker")
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -224,7 +230,7 @@ func claimCandidateValidation(ctx context.Context, db *sql.DB) (validationLease,
 		return lease, err
 	}
 	lease.owner = fmt.Sprintf("orp-control-plane-%d", time.Now().UnixNano())
-	if _, err = tx.ExecContext(ctx, "UPDATE orp_validation_job SET state='running',lease_owner=?,lease_until=DATE_ADD(CURRENT_TIMESTAMP(6),INTERVAL 45 SECOND),started_at=COALESCE(started_at,CURRENT_TIMESTAMP(6)) WHERE id=?", lease.owner, lease.jobID); err != nil {
+	if _, err = tx.ExecContext(ctx, "UPDATE orp_validation_job SET state='running',lease_owner=?,lease_until=DATE_ADD(CURRENT_TIMESTAMP(6),INTERVAL ? SECOND),started_at=COALESCE(started_at,CURRENT_TIMESTAMP(6)) WHERE id=?", lease.owner, int(validationJobLeaseDuration/time.Second), lease.jobID); err != nil {
 		return validationLease{}, err
 	}
 	if _, err = tx.ExecContext(ctx, "UPDATE orp_validation_attempt SET state='running',last_candidate_id=? WHERE id=?", lease.candidateID, lease.attemptID); err != nil {

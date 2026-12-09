@@ -41,6 +41,15 @@ func (s *Server) orpCertificateDetail(w http.ResponseWriter, r *http.Request) {
 		orpFailure(w, 500, "读取证书失败")
 		return
 	}
+	roles, roleErr := s.accountRoles(r, s.authenticatedUsername(r))
+	if roleErr != nil {
+		orpFailure(w, http.StatusForbidden, "用户不存在或已禁用")
+		return
+	}
+	if !s.documentCenterScopeAllowed(r, roles, "orp:secrets:read", "certificates", body) {
+		orpFailure(w, http.StatusForbidden, "当前角色无权访问该证书所属中心")
+		return
+	}
 	key, err := orpOpen(toString(body["privateKey"]))
 	if err != nil {
 		orpFailure(w, 500, "解密证书私钥失败")
@@ -66,6 +75,15 @@ func (s *Server) orpCertificatePublicDetail(w http.ResponseWriter, r *http.Reque
 		orpFailure(w, 500, "读取证书失败")
 		return
 	}
+	roles, roleErr := s.accountRoles(r, s.authenticatedUsername(r))
+	if roleErr != nil {
+		orpFailure(w, http.StatusForbidden, "用户不存在或已禁用")
+		return
+	}
+	if !s.documentCenterScopeAllowed(r, roles, "orp:read", "certificates", body) {
+		orpFailure(w, http.StatusForbidden, "当前角色无权访问该证书所属中心")
+		return
+	}
 	orpReply(w, 200, map[string]any{"certificate": body["certificate"], "certificateChain": body["certificateChain"]})
 }
 
@@ -77,6 +95,22 @@ func (s *Server) orpCertificateStats(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		orpFailure(w, 500, "读取证书失败")
 		return
+	}
+	// 统计口径与列表一致：只统计当前账号有权访问的中心下的证书。
+	roles, roleErr := s.accountRoles(r, s.authenticatedUsername(r))
+	if roleErr != nil {
+		orpFailure(w, http.StatusForbidden, "用户不存在或已禁用")
+		return
+	}
+	globalScope := accountHasGlobalCenterPermission(roles, "orp:read")
+	if !globalScope {
+		visible := make([]orpDocument, 0, len(items))
+		for _, item := range items {
+			if accountHasCenterPermission(roles, "orp:read", centerIDString(item["centerId"])) {
+				visible = append(visible, item)
+			}
+		}
+		items = visible
 	}
 	expired, critical, expiring := 0, 0, 0
 	watchlist := []map[string]any{}
@@ -155,7 +189,7 @@ func (s *Server) orpAuditList(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	where := []string{}
 	args := []any{}
-	roles, err := s.accountRoles(r, usernameFromToken(r.Header.Get("Authorization")))
+	roles, err := s.accountRoles(r, s.authenticatedUsername(r))
 	if err != nil {
 		orpFailure(w, 500, "读取权限失败")
 		return

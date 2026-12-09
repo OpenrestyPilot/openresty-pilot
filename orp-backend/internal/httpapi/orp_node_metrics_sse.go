@@ -69,7 +69,7 @@ func (s *Server) orpNodeMetricEvents(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		case <-authCheck.C:
 			roles, err := s.accountRoles(r, user)
-			if err != nil || usernameFromToken(r.Header.Get("Authorization")) != user || !accountHasPermission(roles, "orp:read") {
+			if err != nil || usernameFromToken(r.Header.Get("Authorization")) != user || !accountHasPermission(roles, "orp:read") || !s.validateSession(r) {
 				_, _ = fmt.Fprint(w, "event: metrics-auth-error\ndata: {}\n\n")
 				flusher.Flush()
 				return

@@ -1,0 +1,599 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ORP 安装向导</title>
+<style>
+  :root{
+    --bg:#101316; --panel:#14181c; --panel-2:#181d22; --line:#262b31;
+    --text:#e6e9ec; --muted:#9aa4ad; --accent:#2ec4b6; --danger:#e2725b;
+    --radius:12px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased}
+  .wrap{max-width:820px;margin:0 auto;padding:40px 24px 72px}
+  header{padding-bottom:18px;margin-bottom:24px;border-bottom:1px solid var(--line)}
+  h1{margin:0 0 6px;font-size:21px;font-weight:600;letter-spacing:.01em}
+  .sub{color:var(--muted);font-size:13px}
+  .meta{color:var(--muted);font-size:12px;margin-top:8px;font-variant-numeric:tabular-nums}
+
+  .stepper{display:flex;gap:10px;list-style:none;padding:0;margin:0 0 26px}
+  .stepper li{flex:1;display:flex;align-items:center;gap:8px;min-width:0;
+    color:var(--muted);font-size:12px}
+  .stepper li .dot{flex:0 0 22px;width:22px;height:22px;border-radius:50%;
+    border:1px solid var(--line);background:var(--panel);display:flex;align-items:center;
+    justify-content:center;font-size:11px;font-variant-numeric:tabular-nums}
+  .stepper li .label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .stepper li.on{color:var(--text)}
+  .stepper li.on .dot{border-color:var(--accent);background:var(--accent);color:#06211f;font-weight:600}
+  .stepper li.done .dot{border-color:var(--accent);color:var(--accent);background:#12211f}
+  @media (max-width:640px){
+    .stepper li .label{display:none}
+    .stepper li{flex:0 0 auto}
+  }
+
+  .step{display:none}
+  .step.on{display:block}
+  .step-title{margin:0 0 4px;font-size:16px;font-weight:600}
+  .step-desc{margin:0 0 18px;color:var(--muted);font-size:12.5px}
+  .panel{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:20px}
+
+  .modes{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  @media (max-width:720px){.modes{grid-template-columns:1fr}}
+  .mode{border:1px solid var(--line);border-radius:10px;background:var(--panel-2);
+    padding:14px;cursor:pointer;transition:border-color .15s,background .15s}
+  .mode:hover{border-color:#39424a}
+  .mode.on{border-color:var(--accent);background:#12211f}
+  .mode strong{display:block;font-size:14px;margin-bottom:4px}
+  .mode span{color:var(--muted);font-size:12px;line-height:1.5}
+
+  .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px 18px}
+  @media (max-width:720px){.grid{grid-template-columns:1fr}}
+  label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+  input,select{width:100%;background:#0f1316;border:1px solid var(--line);border-radius:8px;
+    color:var(--text);padding:9px 11px;font-size:13px;font-family:inherit}
+  input:focus,select:focus{outline:none;border-color:var(--accent)}
+  input::placeholder{color:#5d666e}
+  .hint{color:var(--muted);font-size:12px;margin-top:6px}
+  .full{grid-column:1/-1}
+  .divider{height:1px;background:var(--line);margin:16px 0}
+
+  .summary{display:grid;grid-template-columns:132px 1fr;gap:10px 18px;margin:0}
+  .summary dt{color:var(--muted);font-size:12px}
+  .summary dd{margin:0;font-size:13px;word-break:break-all}
+  .summary code{background:#0f1316;border:1px solid var(--line);border-radius:6px;
+    padding:2px 6px;font-size:12px;color:#cfe9e5}
+
+  .nav{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:22px}
+  .nav-right{display:flex;align-items:center;gap:12px}
+  .step-count{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+  button{background:var(--accent);color:#06211f;border:0;border-radius:8px;
+    padding:10px 20px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit}
+  button:disabled{opacity:.55;cursor:not-allowed}
+  button.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+  .form-error{color:var(--danger);font-size:12px;margin:14px 0 0}
+
+  .result{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:20px;margin-top:24px}
+  .result h2{margin:0 0 10px;font-size:16px;font-weight:600}
+  .result ul{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:13px}
+  .result code{background:#0f1316;border:1px solid var(--line);border-radius:6px;
+    padding:2px 6px;font-size:12px;color:#cfe9e5}
+  .err{color:var(--danger)}
+  .ok{color:var(--accent)}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <h1>ORP 安装向导</h1>
+    <div class="sub">按步骤完成部署：先选模式，再填参数，最后确认安装。</div>
+    <div class="meta" id="meta"></div>
+  </header>
+
+  <section id="installed" class="result" hidden>
+    <h2 class="ok">该机器已完成安装</h2>
+    <p class="hint" id="installedText"></p>
+    <p class="hint">日常管理请使用安装目录下的 <code>orpctl</code>；如需重装，请在终端执行 <code>orp install --force</code>。</p>
+  </section>
+
+  <form id="form" novalidate>
+    <ol class="stepper" id="stepper"></ol>
+
+    <section class="step on" data-step="mode">
+      <h2 class="step-title">选择部署模式</h2>
+      <p class="step-desc">模式决定后面要填哪些参数，也决定安装后是单实例还是多中心多实例。</p>
+      <div class="modes" id="modes">
+        <div class="mode on" data-mode="standalone">
+          <strong>单机版</strong>
+          <span>控制面、数据库与 OpenResty 在同一台机器，适合试用与小规模上线。</span>
+        </div>
+        <div class="mode" data-mode="cluster">
+          <strong>集群版</strong>
+          <span>控制面连接外部数据库，OpenResty 节点分布在多台主机。</span>
+        </div>
+        <div class="mode" data-mode="multi-center">
+          <strong>多中心</strong>
+          <span>同一 MySQL 上每个中心独立数据库，每个中心一套独立控制面。</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="step" data-step="basic">
+      <h2 class="step-title">基础参数</h2>
+      <p class="step-desc">控制面装在哪里、监听哪个端口、用什么管理员账号登录。</p>
+      <div class="panel">
+        <div class="grid">
+          <div>
+            <label for="installDir">安装目录</label>
+            <input id="installDir" placeholder="/opt/orp">
+          </div>
+          <div>
+            <label for="port">监听端口</label>
+            <input id="port" type="number" min="1" max="65535" value="18085">
+          </div>
+          <div>
+            <label for="adminUser">管理员账号</label>
+            <input id="adminUser" value="admin">
+          </div>
+          <div>
+            <label for="adminPassword">管理员密码</label>
+            <input id="adminPassword" type="password" autocomplete="new-password" placeholder="必填">
+          </div>
+          <div class="full">
+            <label for="dataKey">数据密钥（可留空自动生成）</label>
+            <input id="dataKey" placeholder="64 位十六进制字符串">
+            <div class="hint">用于加密保存的凭据；留空由安装器生成并写入配置文件。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="step" data-step="db">
+      <h2 class="step-title">数据库</h2>
+      <p class="step-desc">可以用容器拉起一个 MySQL，也可以连接已有的 MySQL 实例。</p>
+      <div class="panel">
+        <div class="grid" id="providerBox">
+          <div class="full">
+            <label for="dbProvider">数据库来源</label>
+            <select id="dbProvider">
+              <option value="docker">用容器拉起 MySQL（需要本机已安装 Docker）</option>
+              <option value="external">连接本机或已有的 MySQL 实例</option>
+            </select>
+          </div>
+        </div>
+        <div class="divider"></div>
+        <div class="grid" id="dockerBox">
+          <div>
+            <label for="dbImage">MySQL 镜像</label>
+            <input id="dbImage" value="mysql:8.4">
+          </div>
+          <div>
+            <label for="dbPortDocker">MySQL 端口</label>
+            <input id="dbPortDocker" type="number" min="1" max="65535" value="13306">
+          </div>
+          <div class="full">
+            <label for="dbRootPassword">MySQL root 密码（可留空自动生成）</label>
+            <input id="dbRootPassword" type="password" autocomplete="new-password">
+          </div>
+        </div>
+        <div class="grid" id="externalBox" hidden>
+          <div>
+            <label for="dbHost">MySQL 主机</label>
+            <input id="dbHost" value="127.0.0.1">
+          </div>
+          <div>
+            <label for="dbPort">MySQL 端口</label>
+            <input id="dbPort" type="number" min="1" max="65535" value="3306">
+          </div>
+          <div>
+            <label for="dbUser">MySQL 用户名</label>
+            <input id="dbUser" value="orp">
+          </div>
+          <div>
+            <label for="dbPassword">MySQL 密码</label>
+            <input id="dbPassword" type="password" autocomplete="new-password">
+          </div>
+          <div class="full">
+            <label for="dbName">数据库名（多中心时为前缀）</label>
+            <input id="dbName" value="orp">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="step" data-step="access">
+      <h2 class="step-title" id="accessTitle">节点接入</h2>
+      <p class="step-desc" id="accessDesc"></p>
+      <div class="panel">
+        <div id="accessStandalone">
+          <div class="hint">单机版安装完成后，可用 <code>orpctl onboard --node-host 127.0.0.1</code> 把本机 OpenResty 接入控制面，这一步无需在此填写。</div>
+        </div>
+        <div class="grid" id="clusterBox" hidden>
+          <div class="full">
+            <label for="agentUrl">节点访问控制面的地址（留空按本机地址生成）</label>
+            <input id="agentUrl" placeholder="https://控制面公网地址:18443">
+          </div>
+          <div>
+            <label for="redisAddr">Redis 地址（可选）</label>
+            <input id="redisAddr" placeholder="127.0.0.1:6379">
+          </div>
+          <div>
+            <label for="redisPassword">Redis 密码（可选）</label>
+            <input id="redisPassword" type="password" autocomplete="new-password">
+          </div>
+        </div>
+        <div class="grid" id="centerBox" hidden>
+          <div class="full">
+            <label for="centers">中心名称（用逗号分隔）</label>
+            <input id="centers" placeholder="华东中心,华南中心">
+            <div class="hint">每个中心会建立独立数据库与独立控制面进程，端口从基础参数里的监听端口开始依次递增。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="step" data-step="nginx">
+      <h2 class="step-title">接管本机 Nginx</h2>
+      <p class="step-desc">安装器已扫描本机 nginx 进程。勾选要接入的实例，安装完成后会把它们的配置导入平台并登记为节点。接管不会改写或重启正在服务的实例，运行配置的切换仍需后续显式发布。</p>
+      <div class="panel">
+        <div class="hint" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+          <span id="nginxHintText">正在扫描…</span>
+          <button type="button" class="ghost" id="nginxRefresh" style="padding:4px 10px;">重新扫描</button>
+        </div>
+        <div id="nginxList" style="display:flex;flex-direction:column;gap:10px;margin-top:12px;"></div>
+      </div>
+    </section>
+
+    <section class="step" data-step="confirm">
+      <h2 class="step-title">确认安装</h2>
+      <p class="step-desc">确认以下信息，安装器会生成配置、初始化数据库并启动服务。</p>
+      <div class="panel">
+        <dl class="summary" id="summary"></dl>
+      </div>
+    </section>
+
+    <div class="form-error" id="formError" hidden></div>
+    <div class="nav">
+      <button type="button" class="ghost" id="prevBtn">上一步</button>
+      <div class="nav-right">
+        <span class="step-count" id="stepCount"></span>
+        <button type="button" id="nextBtn">下一步</button>
+        <button type="submit" id="submitBtn" hidden>开始安装</button>
+      </div>
+    </div>
+  </form>
+
+  <section id="result" hidden></section>
+</main>
+
+<script>
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var state = { step:0, mode:'standalone', provider:'docker', defaultDir:'/opt/orp' };
+
+  var steps = [
+    { key:'mode',    title:'部署模式', validate: function(){ return true; } },
+    { key:'basic',   title:'基础参数', validate: validateBasic },
+    { key:'db',      title:'数据库',   validate: validateDB },
+    { key:'access',  title:'节点接入', validate: validateAccess },
+    { key:'nginx',   title:'本机 Nginx', validate: function(){ return true; } },
+    { key:'confirm', title:'确认安装', validate: null }
+  ];
+
+  function showError(message){
+    var box = $('formError');
+    if (!message) { box.hidden = true; box.textContent = ''; return; }
+    box.hidden = false;
+    box.textContent = message;
+  }
+
+  function validateBasic(){
+    var port = parseInt($('port').value, 10);
+    if (!port || port < 1 || port > 65535) { showError('请填写 1-65535 之间的监听端口'); return false; }
+    if (!$('adminPassword').value) { showError('请填写管理员密码'); return false; }
+    if ($('dataKey').value.trim() && $('dataKey').value.trim().length !== 64) {
+      showError('数据密钥必须是 64 位十六进制字符串，留空则自动生成');
+      return false;
+    }
+    return true;
+  }
+
+  function validateDB(){
+    if ($('dbProvider').value === 'docker') {
+      if (!$('dbImage').value.trim()) { showError('请填写 MySQL 镜像'); return false; }
+      var dockerPort = parseInt($('dbPortDocker').value, 10);
+      if (!dockerPort || dockerPort < 1 || dockerPort > 65535) { showError('请填写 1-65535 之间的 MySQL 端口'); return false; }
+      return true;
+    }
+    if (!$('dbHost').value.trim()) { showError('请填写 MySQL 主机'); return false; }
+    var port = parseInt($('dbPort').value, 10);
+    if (!port || port < 1 || port > 65535) { showError('请填写 1-65535 之间的 MySQL 端口'); return false; }
+    if (!$('dbName').value.trim()) { showError('请填写数据库名'); return false; }
+    return true;
+  }
+
+  function validateAccess(){
+    if (state.mode === 'multi-center' && !$('centers').value.trim()) {
+      showError('多中心模式至少填写一个中心名称，用逗号分隔');
+      return false;
+    }
+    return true;
+  }
+
+  function renderStepper(){
+    var html = '';
+    for (var i = 0; i < steps.length; i++) {
+      var cls = i === state.step ? 'on' : (i < state.step ? 'done' : '');
+      html += '<li class="' + cls + '"><span class="dot">' + (i + 1) + '</span>' +
+              '<span class="label">' + steps[i].title + '</span></li>';
+    }
+    $('stepper').innerHTML = html;
+  }
+
+  function showStep(index){
+    state.step = index;
+    Array.prototype.forEach.call(document.querySelectorAll('.step'), function(section){
+      section.classList.toggle('on', section.dataset.step === steps[index].key);
+    });
+    renderStepper();
+    $('stepCount').textContent = '第 ' + (index + 1) + ' / ' + steps.length + ' 步';
+    $('prevBtn').hidden = index === 0;
+    $('nextBtn').hidden = index === steps.length - 1;
+    $('submitBtn').hidden = index !== steps.length - 1;
+    showError('');
+    if (steps[index].key === 'nginx') { loadNginxInstances(); }
+    if (steps[index].key === 'confirm') { renderSummary(); }
+    window.scrollTo(0, 0);
+  }
+
+  function next(){
+    var validator = steps[state.step].validate;
+    if (validator && !validator()) { return; }
+    if (state.step < steps.length - 1) { showStep(state.step + 1); }
+  }
+
+  function prev(){
+    if (state.step > 0) { showStep(state.step - 1); }
+  }
+
+  function setMode(mode){
+    state.mode = mode;
+    Array.prototype.forEach.call(document.querySelectorAll('.mode'), function(el){
+      el.classList.toggle('on', el.dataset.mode === mode);
+    });
+    if (mode === 'standalone') {
+      $('providerBox').hidden = false;
+      $('dbProvider').value = 'docker';
+      syncProvider();
+      $('accessTitle').textContent = '节点接入';
+      $('accessDesc').textContent = '单机版默认把本机 OpenResty 也纳入管理，安装完成后执行接入引导即可。';
+      $('accessStandalone').hidden = false;
+      $('clusterBox').hidden = true;
+      $('centerBox').hidden = true;
+    } else if (mode === 'cluster') {
+      $('providerBox').hidden = true;
+      $('dbProvider').value = 'external';
+      syncProvider();
+      $('accessTitle').textContent = '节点接入';
+      $('accessDesc').textContent = '控制面与 OpenResty 分开部署：这里填写节点回连控制面的地址，安装后在节点主机上执行安装命令。';
+      $('accessStandalone').hidden = true;
+      $('clusterBox').hidden = false;
+      $('centerBox').hidden = true;
+    } else {
+      $('providerBox').hidden = true;
+      $('dbProvider').value = 'external';
+      syncProvider();
+      $('accessTitle').textContent = '中心清单';
+      $('accessDesc').textContent = '多中心模式下每个中心是一套独立控制面，各自有独立数据库与端口。';
+      $('accessStandalone').hidden = true;
+      $('clusterBox').hidden = true;
+      $('centerBox').hidden = false;
+      if (!$('dbName').value) { $('dbName').value = 'orp'; }
+    }
+  }
+
+  function syncProvider(){
+    var isDocker = $('dbProvider').value === 'docker';
+    state.provider = $('dbProvider').value;
+    $('dockerBox').hidden = !isDocker;
+    $('externalBox').hidden = isDocker;
+  }
+
+  function escapeHtml(value){
+    return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, function(char){
+      return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[char];
+    });
+  }
+
+  function loadNginxInstances(){
+    var list = $('nginxList');
+    var text = $('nginxHintText');
+    if (!list || !text) { return; }
+    text.textContent = '正在扫描本机 nginx 进程…';
+    list.innerHTML = '';
+    fetch('/api/setup/nginx-instances').then(function(response){ return response.json(); }).then(function(data){
+      var items = (data && data.items) || [];
+      if (!items.length) {
+        text.textContent = '未发现 nginx 进程，可跳过此步，稍后在控制台继续接管。';
+        return;
+      }
+      text.textContent = '发现 ' + items.length + ' 个 nginx 进程，勾选要接入的实例。';
+      items.forEach(function(item){
+        var label = document.createElement('label');
+        label.style.cssText = 'display:flex;gap:10px;padding:10px 12px;border:1px solid rgba(255,255,255,.12);border-radius:10px;align-items:flex-start;cursor:pointer';
+        var input = document.createElement('input');
+        input.type = 'checkbox';
+        input.name = 'nginxPid';
+        input.value = item.pid;
+        input.style.marginTop = '3px';
+        var box = document.createElement('span');
+        var ports = (item.listenPorts || []).join(',') || '-';
+        box.innerHTML = '<b>' + escapeHtml(item.name) + '</b>' +
+          '<span class="hint" style="display:block;margin-top:2px">' + escapeHtml(item.conf || '-') +
+          ' · 端口 ' + escapeHtml(ports) + ' · ' + (item.servers || 0) + ' 个 server · ' +
+          (item.unsupported || 0) + ' 条未映射' + (item.ours ? ' · 平台自身实例' : '') +
+          (item.loadError ? ' · ' + escapeHtml(item.loadError) : '') + '</span>';
+        label.appendChild(input);
+        label.appendChild(box);
+        list.appendChild(label);
+      });
+    }).catch(function(){
+      text.textContent = '扫描失败，可跳过此步，稍后在控制台继续接管。';
+    });
+  }
+
+  function collectNginxPids(){
+    return Array.prototype.map.call(document.querySelectorAll('input[name=nginxPid]:checked'), function(element){
+      return parseInt(element.value, 10);
+    }).filter(Boolean);
+  }
+
+  function buildPayload(){
+    var payload = {
+      mode: state.mode,
+      install_dir: $('installDir').value.trim(),
+      port: parseInt($('port').value, 10) || 0,
+      admin_user: $('adminUser').value.trim(),
+      admin_password: $('adminPassword').value,
+      data_key: $('dataKey').value.trim(),
+      db_provider: $('dbProvider').value,
+      db_host: $('dbHost').value.trim(),
+      db_port: parseInt($('dbPort').value, 10) || 0,
+      db_user: $('dbUser').value.trim(),
+      db_password: $('dbPassword').value,
+      db_name: $('dbName').value.trim(),
+      db_root_password: $('dbRootPassword').value,
+      db_image: $('dbImage').value.trim(),
+      agent_url: $('agentUrl').value.trim(),
+      redis_addr: $('redisAddr').value.trim(),
+      redis_password: $('redisPassword').value,
+      nginx_pids: collectNginxPids()
+    };
+    if (state.mode === 'multi-center') {
+      payload.centers = $('centers').value.split(/[,，]/).map(function(item){ return item.trim(); }).filter(Boolean);
+    }
+    if (state.provider === 'docker') {
+      payload.db_port = parseInt($('dbPortDocker').value, 10) || 0;
+    }
+    return payload;
+  }
+
+  function renderSummary(){
+    var payload = buildPayload();
+    var dir = payload.install_dir || state.defaultDir;
+    var dbText = payload.db_provider === 'docker'
+      ? '容器拉起 MySQL（镜像 ' + payload.db_image + '，端口 ' + payload.db_port + '）'
+      : '已有 MySQL（' + payload.db_host + ':' + payload.db_port + '，用户 ' + (payload.db_user || '-') + '，库 ' + payload.db_name + '）';
+    var html = '';
+    function row(label, value){
+      html += '<dt>' + label + '</dt><dd>' + value + '</dd>';
+    }
+    row('部署模式', $('modeLabel') ? '' : modeName(state.mode));
+    row('安装目录', '<code>' + dir + '</code>');
+    row('监听端口', payload.port);
+    row('管理员', payload.admin_user || 'admin');
+    row('数据库', dbText);
+    if (state.mode === 'cluster') {
+      row('节点接入地址', payload.agent_url || '按本机地址自动生成');
+    }
+    if (state.mode === 'multi-center') {
+      row('中心', (payload.centers || []).join('、'));
+    }
+    row('接管实例', (payload.nginx_pids || []).length
+      ? (payload.nginx_pids.length + ' 个（pid ' + payload.nginx_pids.join('、') + '）')
+      : '未选择');
+    $('summary').innerHTML = html;
+  }
+
+  function modeName(mode){
+    if (mode === 'cluster') { return '集群版'; }
+    if (mode === 'multi-center') { return '多中心'; }
+    return '单机版';
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.mode'), function(el){
+    el.addEventListener('click', function(){ setMode(el.dataset.mode); });
+  });
+  $('dbProvider').addEventListener('change', syncProvider);
+  $('nextBtn').addEventListener('click', next);
+  $('prevBtn').addEventListener('click', prev);
+  $('nginxRefresh').addEventListener('click', loadNginxInstances);
+
+  fetch('/api/setup/status').then(function(r){ return r.json(); }).then(function(s){
+    state.defaultDir = s.default_dir || '/opt/orp';
+    if (!$('installDir').value) { $('installDir').placeholder = state.defaultDir; }
+    if (s.default_port) { $('port').value = s.default_port; }
+    $('meta').textContent = '版本 ' + s.version + '（' + s.commit + '）' + (s.systemd ? ' · 将生成 systemd 单元模板' : '');
+    if (s.installed) {
+      $('installed').hidden = false;
+      $('installedText').textContent = '安装目录：' + (s.install_dir || '-') + ' · 模式：' + (s.mode || '-');
+      $('form').hidden = true;
+    }
+  }).catch(function(){
+    $('meta').textContent = '无法读取安装状态，请确认向导服务正常';
+  });
+
+  setMode('standalone');
+  showStep(0);
+
+  $('form').addEventListener('submit', function(event){
+    event.preventDefault();
+    if (state.step !== steps.length - 1) { next(); return; }
+    if (!validateBasic() || !validateDB() || !validateAccess()) { return; }
+    var payload = buildPayload();
+    var button = $('submitBtn');
+    var result = $('result');
+
+    button.disabled = true;
+    button.textContent = '安装中…';
+    result.hidden = false;
+    result.className = 'result';
+    result.innerHTML = '<h2>正在安装</h2><p class="hint">校验端口与数据库、初始化表结构并启动服务，通常需要十几秒。</p>';
+
+    fetch('/api/setup/install', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then(function(response){
+      return response.json().then(function(body){ return { status: response.status, body: body }; });
+    }).then(function(res){
+      if (!res.body.ok) { showResultError(res.body.message || '安装失败'); return; }
+      renderSuccess(res.body);
+    }).catch(function(error){
+      showResultError('请求失败：' + error.message);
+    }).finally(function(){
+      button.disabled = false;
+      button.textContent = '开始安装';
+    });
+  });
+
+  function showResultError(message){
+    var result = $('result');
+    result.hidden = false;
+    result.className = 'result';
+    result.innerHTML = '<h2 class="err">安装未完成</h2><p class="hint"></p>';
+    result.querySelector('.hint').textContent = message;
+  }
+
+  function renderSuccess(body){
+    var result = $('result');
+    result.hidden = false;
+    result.className = 'result';
+    var html = '<h2 class="ok">安装完成</h2>';
+    html += '<p class="hint">服务已启动，使用下面的地址登录：</p><ul>';
+    (body.addresses || []).forEach(function(address){
+      html += '<li><code>' + address + '</code></li>';
+    });
+    html += '</ul>';
+    html += '<p class="hint">管理员账号：<code>' + (body.admin_user || 'admin') + '</code>；密码保存在 <code>' + (body.env_file || '安装目录/etc/orp.env') + '</code>（权限 0600）。</p>';
+    html += '<p class="hint">后续管理：<code>' + (body.install_dir || '') + '/orpctl status</code>。向导可以关闭，已启动的服务不受影响。</p>';
+    result.innerHTML = html;
+    $('form').hidden = true;
+  }
+})();
+</script>
+</body>
+</html>

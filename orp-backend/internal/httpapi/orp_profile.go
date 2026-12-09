@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/base32"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -19,9 +20,9 @@ import (
 )
 
 func (s *Server) profileAccount(w http.ResponseWriter, r *http.Request) (int64, string, bool) {
-	username := usernameFromToken(r.Header.Get("Authorization"))
+	username := s.authenticatedUsername(r)
 	if username == "" {
-		orpFailure(w, 401, "登录状态已失效")
+		orpFailure(w, http.StatusUnauthorized, "登录会话已失效")
 		return 0, "", false
 	}
 	var id int64
@@ -290,7 +291,7 @@ func (s *Server) profileAudit(w http.ResponseWriter, r *http.Request) {
 		orpFailure(w, 500, "读取操作记录失败")
 		return
 	}
-	rows, err := s.db.QueryContext(r.Context(), "SELECT id,action,kind,resource_id,created_at FROM orp_audit WHERE actor=? ORDER BY id DESC LIMIT ? OFFSET ?", username, pageSize, (pageNo-1)*pageSize)
+	rows, err := s.db.QueryContext(r.Context(), "SELECT id,action,kind,resource_id,client_ip,created_at,before_document,after_document FROM orp_audit WHERE actor=? ORDER BY id DESC LIMIT ? OFFSET ?", username, pageSize, (pageNo-1)*pageSize)
 	if err != nil {
 		orpFailure(w, 500, "读取操作记录失败")
 		return
@@ -311,4 +312,19 @@ func (s *Server) profileAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	orpReply(w, 200, map[string]any{"items": items, "total": total})
+}
+
+func profileAuditDetail(action, kind string, resourceID int64, before, after []byte) string {
+	var document map[string]any
+	if len(after) > 0 && json.Unmarshal(after, &document) == nil {
+		for _, key := range []string{"name", "realName", "nickname", "host", "domain", "description"} {
+			if value, ok := document[key].(string); ok && strings.TrimSpace(value) != "" {
+				return fmt.Sprintf("%s %s（%s）", action, kind, value)
+			}
+		}
+	}
+	if len(before) > 0 && len(after) == 0 {
+		return fmt.Sprintf("%s %s #%d（已删除）", action, kind, resourceID)
+	}
+	return fmt.Sprintf("%s %s #%d", action, kind, resourceID)
 }

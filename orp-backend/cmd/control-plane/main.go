@@ -37,16 +37,27 @@ func runServer() error {
 
 	configuration, err := config.Load()
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "配置缺失或不完整：%v\n", err)
+		fmt.Fprintln(os.Stderr, "首次部署可执行 `orp install`（终端问答）或 `orp setup`（浏览器向导）完成配置。")
 		return err
+	}
+	// 迁移使用单独的连接（DSN 带 multiStatements），业务连接不带该选项。
+	migrationDatabase, err := store.Open(configuration.MySQLMigrationDSN)
+	if err != nil {
+		return err
+	}
+	if err := store.Migrate(migrationDatabase); err != nil {
+		_ = migrationDatabase.Close()
+		return err
+	}
+	if err := migrationDatabase.Close(); err != nil {
+		return fmt.Errorf("close migration connection: %w", err)
 	}
 	database, err := store.Open(configuration.MySQLDSN)
 	if err != nil {
 		return err
 	}
 	defer database.Close()
-	if err := store.Migrate(database); err != nil {
-		return err
-	}
 	if err := store.SeedAdmin(database); err != nil {
 		return err
 	}
@@ -95,8 +106,10 @@ func runServer() error {
 	})
 
 	server := &http.Server{
-		Addr: configuration.HTTPAddress, Handler: httpapi.NewWithRuntimeSettings(database, redisClient, runtimeSettings),
-		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second,
+		Addr: configuration.HTTPAddress, Handler: httpapi.RecoverPanics(httpapi.AccessLog(httpapi.NewWithRuntimeSettings(database, redisClient, runtimeSettings))),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second,
+		// WriteTimeout 故意保持未设置：控制面用 SSE 长连接推送大盘、日志和指标，
+		// 统一的写超时会在流式响应中途断开连接。
 	}
 	var agentServer *http.Server
 	if configuration.AgentHTTPSAddress != "" {
@@ -109,7 +122,7 @@ func runServer() error {
 			return errors.New("Agent client CA contains no certificates")
 		}
 		agentServer = &http.Server{
-			Addr: configuration.AgentHTTPSAddress, Handler: httpapi.NewAgentMux(database),
+			Addr: configuration.AgentHTTPSAddress, Handler: httpapi.RecoverPanics(httpapi.NewAgentMux(database)),
 			ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 			WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second,
 			TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: clientCAs},
@@ -131,6 +144,10 @@ func runServer() error {
 			}
 		}()
 	}
+
+	// 首次启动（库中尚无节点）时打印接入向导：ORP 本身不依赖同机 OpenResty，
+	// 节点通过 Agent 主动心跳接入。读取节点数失败不影响启动。
+	printFirstRunGuide(database, configuration)
 
 	select {
 	case err := <-serverErrors:

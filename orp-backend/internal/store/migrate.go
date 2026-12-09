@@ -104,7 +104,14 @@ func seedFlywayHistory(ctx context.Context, connection *sql.Conn) error {
 }
 
 func loadMigrations() ([]migration, error) {
-	entries, err := fs.ReadDir(migrations, "migrations")
+	return loadMigrationsFrom(migrations)
+}
+
+// loadMigrationsFrom 读取并校验迁移脚本：文件名必须是 V<数字>__<描述>.sql，
+// 版本号不得重复，且至少要有一个脚本。独立成函数是为了让编号唯一性等约束
+// 可以用内存文件系统直接测试，而不需要真实数据库或嵌入式资源。
+func loadMigrationsFrom(fsys fs.FS) ([]migration, error) {
+	entries, err := fs.ReadDir(fsys, "migrations")
 	if err != nil {
 		return nil, fmt.Errorf("read embedded migrations: %w", err)
 	}
@@ -123,7 +130,7 @@ func loadMigrations() ([]migration, error) {
 		if err != nil || version < 1 {
 			return nil, fmt.Errorf("invalid migration version in %q", entry.Name())
 		}
-		contents, err := fs.ReadFile(migrations, "migrations/"+entry.Name())
+		contents, err := fs.ReadFile(fsys, "migrations/"+entry.Name())
 		if err != nil {
 			return nil, fmt.Errorf("read migration %s: %w", entry.Name(), err)
 		}
@@ -138,7 +145,7 @@ func loadMigrations() ([]migration, error) {
 	sort.Slice(items, func(i, j int) bool { return items[i].version < items[j].version })
 	for i := 1; i < len(items); i++ {
 		if items[i-1].version == items[i].version {
-			return nil, fmt.Errorf("duplicate migration version %s", items[i].versionText)
+			return nil, fmt.Errorf("duplicate migration version %s: %q and %q", items[i].versionText, items[i-1].filename, items[i].filename)
 		}
 	}
 	if len(items) == 0 {
@@ -157,6 +164,7 @@ func validateSchema(ctx context.Context, connection *sql.Conn) error {
 		"http_upstream_target", "tls_certificate", "dns_resolver_configuration", "http_configuration",
 		"orp_alert_channel", "orp_tls_alert_rule", "orp_tls_alert_rule_channel", "orp_alert_delivery",
 		"orp_agent_heartbeat", "orp_agent_task", "orp_agent_token",
+		"orp_account", "orp_user_session",
 		"orp_api_consumer", "orp_api_key",
 		"orp_configuration_candidate", "orp_configuration_candidate_diff", "orp_validation_attempt", "orp_validation_job", "orp_validation_center_policy",
 		"legacy_resource_import_report",

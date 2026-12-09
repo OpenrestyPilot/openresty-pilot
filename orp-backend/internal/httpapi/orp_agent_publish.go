@@ -160,8 +160,16 @@ func (s *Server) agentReleaseTaskCreate(ctx context.Context, nodeID, candidateID
 		if count, _ := linked.RowsAffected(); count != 1 {
 			return "", errors.New("Agent publish task could not be linked to its batch item")
 		}
-	} else if _, err := tx.ExecContext(ctx, "INSERT INTO orp_agent_task(id,node_id,operation,status,issued_at,expires_at,created_by) VALUES(?,?,?,'queued',?,?,?)", taskID, nodeID, encoded, now, now.Add(5*time.Minute), actor); err != nil {
-		return "", err
+	} else {
+		taskTTL := 5 * time.Minute
+		if operation == "candidate-validate" {
+			// Keep the task available across the longer public-link response
+			// window used by asynchronous candidate validation.
+			taskTTL = 8 * time.Minute
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO orp_agent_task(id,node_id,operation,status,issued_at,expires_at,created_by) VALUES(?,?,?,'queued',?,?,?)", taskID, nodeID, encoded, now, now.Add(taskTTL), actor); err != nil {
+			return "", err
+		}
 	}
 	audit, _ := json.Marshal(map[string]any{"taskId": taskID, "operation": operation, "candidateId": candidateID})
 	if err := orpAudit(ctx, tx, actor, "agent_release_task_create", "nodes", nodeID, nil, audit, "local"); err != nil {
@@ -252,7 +260,9 @@ func (s *Server) agentReleaseForTask(ctx context.Context, nodeID int64, taskOper
 	if err != nil || center != centerID {
 		return orpRelease{}, "", errors.New("candidate node center does not match")
 	}
-	release, err := renderReleaseForTarget(centerID, releaseID, snapshot.Resources, snapshot.Singletons, agentProbePort)
+	// 站点按节点归属裁剪：绑定到其它节点的站点不进入本节点配置。
+	resources := filterReleaseResourcesForNode(snapshot.Resources, nodeID)
+	release, err := renderReleaseForTarget(centerID, releaseID, resources, snapshot.Singletons, agentProbePort)
 	if err != nil {
 		return orpRelease{}, "", err
 	}
@@ -363,8 +373,8 @@ func (s *Server) agentPublishArtifact(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, release)
 }
 
-func (s *Server) waitAgentReleaseTask(ctx context.Context, taskID string) (string, string, error) {
-	deadline := time.NewTimer(2 * time.Minute)
+func (s *Server) waitAgentReleaseTask(ctx context.Context, taskID string, timeout time.Duration) (string, string, error) {
+	deadline := time.NewTimer(timeout)
 	ticker := time.NewTicker(300 * time.Millisecond)
 	defer deadline.Stop()
 	defer ticker.Stop()
@@ -400,7 +410,7 @@ func (s *Server) validateAgentCandidate(ctx context.Context, nodeID int64, candi
 	if err != nil {
 		return "", err
 	}
-	output, taskError, err := s.waitAgentReleaseTask(ctx, taskID)
+	output, taskError, err := s.waitAgentReleaseTask(ctx, taskID, 2*time.Minute)
 	if err != nil {
 		return output, fmt.Errorf("Agent 候选校验失败: %s: %w", taskError, err)
 	}
@@ -412,7 +422,7 @@ func (s *Server) probeAgentCandidate(ctx context.Context, nodeID int64, candidat
 	if err != nil {
 		return "", err
 	}
-	output, taskError, err := s.waitAgentReleaseTask(ctx, taskID)
+	output, taskError, err := s.waitAgentReleaseTask(ctx, taskID, 2*time.Minute)
 	if err != nil {
 		return output, fmt.Errorf("Agent 活动版本核对失败: %s: %w", taskError, err)
 	}
@@ -491,7 +501,7 @@ func (s *Server) probeAgentRecoveryRelease(ctx context.Context, nodeID, candidat
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
-	output, taskError, err := s.waitAgentReleaseTask(ctx, taskID)
+	output, taskError, err := s.waitAgentReleaseTask(ctx, taskID, 2*time.Minute)
 	if err != nil {
 		return output, fmt.Errorf("Agent reconciliation probe failed: %s: %w", taskError, err)
 	}
@@ -503,7 +513,7 @@ func (s *Server) validateAsyncAgentCandidate(ctx context.Context, nodeID, candid
 	if err != nil {
 		return "", err
 	}
-	output, taskError, err := s.waitAgentReleaseTask(ctx, taskID)
+	output, taskError, err := s.waitAgentReleaseTask(ctx, taskID, 6*time.Minute)
 	if err != nil {
 		return output, fmt.Errorf("Agent 候选校验失败: %s: %w", taskError, err)
 	}
@@ -546,7 +556,9 @@ func (s *Server) agentReleaseForAsyncCandidate(ctx context.Context, nodeID, cand
 	if directives, _ := node["directives"].([]any); len(directives) != 0 {
 		return orpRelease{}, "", errors.New("节点级原生指令不受候选渲染器支持")
 	}
-	release, err := renderReleaseForTarget(centerID, releaseID, snapshot.Resources, snapshot.Singletons, agentProbePort)
+	// 站点按节点归属裁剪，避免把其它节点的专属站点算进本节点校验摘要。
+	nodeResources := filterReleaseResourcesForNode(snapshot.Resources, documentInt64(node, "id"))
+	release, err := renderReleaseForTarget(centerID, releaseID, nodeResources, snapshot.Singletons, agentProbePort)
 	if err != nil {
 		return orpRelease{}, "", err
 	}
@@ -561,7 +573,7 @@ func (s *Server) publishAgentCandidate(ctx context.Context, nodeID int64, candid
 	if err != nil {
 		return "", err
 	}
-	output, taskError, err := s.waitAgentReleaseTask(ctx, taskID)
+	output, taskError, err := s.waitAgentReleaseTask(ctx, taskID, 2*time.Minute)
 	if err != nil {
 		return output, fmt.Errorf("Agent 发布失败: %s: %w", taskError, err)
 	}

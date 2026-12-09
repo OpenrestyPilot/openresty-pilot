@@ -16,12 +16,16 @@ type Config struct {
 	TLSKeyFile        string
 	AgentClientCAFile string
 	MySQLDSN          string
+	MySQLMigrationDSN string
 	RedisAddress      string
 	RedisPassword     string
 	RedisDB           int
 	KafkaBrokers      []string
 	KafkaTopic        string
 	KafkaConsumerID   string
+	// DeployMode 记录安装时选择的部署模式（standalone/cluster/multi-center），
+	// 供前端裁剪菜单与入口；未设置时按集群版处理。
+	DeployMode string
 }
 
 func Load() (Config, error) {
@@ -47,6 +51,11 @@ func Load() (Config, error) {
 	}
 	if len(strings.TrimSpace(os.Getenv("ORP_DATA_KEY"))) != 64 {
 		return Config{}, fmt.Errorf("ORP_DATA_KEY must be 32 random bytes encoded as 64 hex characters")
+	}
+	// 可选的独立令牌签名密钥：设置后用它派生访问令牌与验证码票据的签名密钥，
+	// 不设置则退回按 ORP_DATA_KEY 派生，保证重启与多实例之间一致。
+	if tokenKey := strings.TrimSpace(os.Getenv("ORP_TOKEN_KEY")); tokenKey != "" && len(tokenKey) != 64 {
+		return Config{}, fmt.Errorf("ORP_TOKEN_KEY must be 32 random bytes encoded as 64 hex characters when set")
 	}
 	agentHTTPSAddress := strings.TrimSpace(os.Getenv("ORP_AGENT_HTTPS_ADDR"))
 	tlsCert := strings.TrimSpace(os.Getenv("ORP_AGENT_TLS_CERT_FILE"))
@@ -86,5 +95,12 @@ func Load() (Config, error) {
 		}
 		redisDB = parsedDB
 	}
-	return Config{HTTPAddress: address, AgentHTTPSAddress: agentHTTPSAddress, TLSCertFile: tlsCert, TLSKeyFile: tlsKey, AgentClientCAFile: clientCA, MySQLDSN: fmt.Sprintf("%s:%s@tcp(%s)%s?parseTime=true&charset=utf8mb4&multiStatements=true", user, password, parsed.Host, parsed.EscapedPath()), RedisAddress: redisAddress, RedisPassword: os.Getenv("ORP_REDIS_PASSWORD"), RedisDB: redisDB, KafkaBrokers: brokers, KafkaTopic: topic, KafkaConsumerID: consumerID}, nil
+	// 迁移脚本以整文件（可能包含多条语句）的形式执行，只有迁移连接需要
+	// multiStatements；业务连接不带该选项，避免多语句能力扩散到查询路径。
+	dsnBase := fmt.Sprintf("%s:%s@tcp(%s)%s?parseTime=true&charset=utf8mb4", user, password, parsed.Host, parsed.EscapedPath())
+	deployMode := strings.TrimSpace(os.Getenv("ORP_DEPLOY_MODE"))
+	if deployMode == "" {
+		deployMode = "cluster"
+	}
+	return Config{HTTPAddress: address, AgentHTTPSAddress: agentHTTPSAddress, TLSCertFile: tlsCert, TLSKeyFile: tlsKey, AgentClientCAFile: clientCA, MySQLDSN: dsnBase, MySQLMigrationDSN: dsnBase + "&multiStatements=true", RedisAddress: redisAddress, RedisPassword: os.Getenv("ORP_REDIS_PASSWORD"), RedisDB: redisDB, KafkaBrokers: brokers, KafkaTopic: topic, KafkaConsumerID: consumerID, DeployMode: deployMode}, nil
 }

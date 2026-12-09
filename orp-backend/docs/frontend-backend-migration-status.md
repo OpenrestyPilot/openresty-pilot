@@ -1,6 +1,8 @@
 # Go 控制面后端功能盘点
 
-更新日期：2026-10-21。
+更新日期：2026-10-22。
+
+> 2026-10-22 追加：公网节点 `198.51.100.11` 的候选验证现状见下方“2026-10-22 公网 Agent 校验尝试”。
 
 ## 结论
 
@@ -23,6 +25,20 @@
 - OpenResty 与 Agent 均由 `orp-agent` 非 root 用户运行，发布根目录为 `/etc/openresty/generated`，活动配置为 `active/nginx.conf`，固定版本探针为回环 `127.0.0.1:18080/__orp/release`。目标机仅保留 SSH `22/tcp` 与回环 `18080/tcp` 监听；没有新增或占用公网 80/443 端口。
 - Agent 通过已校验的控制面证书连接 `https://198.51.100.10:18443`；网关访问日志记录该源地址的心跳 `POST /api/agent/v1/heartbeat` 返回 204，以及固定任务轮询返回 204。控制台刷新后节点状态为“在线”。目标机本地版本探针正常返回初始 release UUID，`orp-openresty.service` 与 `orp-node-agent.service` 均为 active。
 - 该公网链路 TLS 握手实测约 8.5 秒，因此 Agent 配置将 `httpTimeoutSeconds` 设为 60。首次部署时出现过由 systemd 启动顺序/运行目录造成的瞬时服务失败，随后修复并复查服务稳定运行。尚未在该节点执行候选 `validate`、`publish`、Canary、中央回滚或重启恢复；当前证据只证明服务安装、本机探针、HTTPS 凭据认证与心跳在线。
+
+## 2026-10-22 公网 Agent 校验尝试
+
+- 控制台创建了候选 #4（UUID `687c2ca6-86a6-4870-b07c-aa7837304a0c`），冻结目标仅为节点 25，自动发布关闭。快照 Diff 仅包含回环管理探针 `127.0.0.1:18080`，无业务 HTTP/Stream 监听，因此此次候选不占用目标机 80/443。
+- Agent 首次校验任务运行后因租约过期标记为“结果未知”；随后追加的第二次尝试在节点已有未完成任务时被拒绝（`node already has a pending Agent task`）。候选目前暂停，未创建发布批次，也未发布配置。
+- SSH 只读检查确认 `orp-node-agent.service`、`orp-openresty.service` 仍运行，目标机只监听 SSH `22/tcp` 和回环 `127.0.0.1:18080`。Agent 日志中从 `198.51.100.10:18443` 拉取任务及发送心跳持续出现 60 秒响应头超时/EOF。
+- 为避免校验任务先于远端 Agent 完成而过期，隔离构建中的控制面将 Agent 校验任务 TTL 提高到 8 分钟、worker/job lease 提高到 7 分钟；Agent HTTP 超时上限放宽到 3 分钟，目标配置当前为 120 秒。目标节点服务保持 active，监听仍只有 `127.0.0.1:18080`，未使用 80/443。
+- 已按仓库 `build.sh` 生成包含前端资源的 Linux/amd64 控制面程序并部署到 `198.51.100.10`，替换时短暂部署过 macOS 二进制导致 systemd `203/EXEC`，随后立即回滚恢复服务并重新以 `GOOS=linux GOARCH=amd64` 构建部署。当前公网 `/healthz` 返回 `200`，首页和 JS 静态资源均返回 `200`；Chrome 原标签仍显示旧的“前端资源尚未嵌入”页面，需在浏览器强制刷新后确认前端视图。
+- 控制端网关先恢复收到节点 25 的任务轮询 `204`，随后心跳 POST 也连续恢复成功：`01:42:14` 与 `01:42:41 UTC` 均返回 `204`；两台主机上的 Agent/OpenResty 服务均 active，目标仅监听 `127.0.0.1:18080`。这证明该时段 Agent 通信恢复，但此前间歇 EOF 说明长路径稳定性尚需继续观察。候选仍处于暂停状态，未重试校验、未创建发布批次，也未发布配置；待控制台强制刷新并确认在线状态后再单独重试候选，不得将既有未知任务标记为校验通过或发布验收。
+
+### 2026-10-22 生产登录路径修复
+
+- 生产完整构建的运行时配置 `VITE_GLOB_API_URL` 为空，导致浏览器把登录请求发到 `/auth/login`（网关返回 404），认证配置 `/auth/config` 则误命中 SPA 并以 HTML/200 返回，页面因此显示内部错误。
+- 已在 `orp-frontend/apps/web-antd/.env.example` 明确设置 `VITE_GLOB_API_URL=/api`，重建并重新部署 Linux/amd64 控制面。线上运行时配置现为 `/api`；`/api/auth/config` 返回后端 JSON，`/api/auth/login` 空请求按预期返回 400“用户名和密码不能为空”，登录 JS 返回 200。该检查未使用真实口令，未重置账号密码；需浏览器强制刷新后再由用户确认实际登录。
 
 用户已启动“完整 API 网关能力”补齐工作。阶段与验收标准见 [`api-gateway-roadmap.md`](api-gateway-roadmap.md)。2026-10-19 本轮把允许 HTTP 方法与路由级限流接入 Quickstart 路由抽屉、前端类型和 OpenAPI 契约；配置由 `/api/orp/http-listeners` 保存至 `orp_resource`，进入候选/发布器使用的同一资源模型。后端校验方法枚举及限流范围，渲染 `limit_except`、`limit_req_zone` 与 `limit_req`；限流默认关闭以维持现有行为。本地构建通过；目标 `nginx -t` 和真实 GET/POST/超限请求行为尚未验收，旧 `/api/centers/{centerID}/http-servers` 表模型仍为独立兼容面。完整 API 网关仍未完成。
 

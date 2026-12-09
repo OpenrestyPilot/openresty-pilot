@@ -25,6 +25,7 @@ var RuntimeSettings = []RuntimeSetting{
 	{Key: "system.kafka_consumer_group", Name: "Kafka 消费者组", EnvKey: "ORP_KAFKA_CONSUMER_GROUP", Type: "string", Value: "orp-control-plane-v1", RestartRequired: true, Description: "访问日志 Kafka 消费者组。"},
 	{Key: "system.geoip_db_path", Name: "GeoIP 数据库路径", EnvKey: "ORP_GEOIP_DB_PATH", Type: "string", Optional: true, RestartRequired: true, Description: "控制台托管数据库不存在时使用的外部 City .mmdb 路径。"},
 	{Key: "system.geoip_storage_dir", Name: "GeoIP 存储目录", EnvKey: "ORP_GEOIP_STORAGE_DIR", Type: "string", Value: "runtime/geoip", RestartRequired: true, Description: "控制台导入的 City .mmdb 数据库存储目录。"},
+	{Key: "system.geoip2_enabled", Name: "GeoIP2 模块开关", EnvKey: "ORP_GEOIP2_ENABLED", Type: "boolean", Value: "false", RestartRequired: true, Description: "节点 OpenResty 带 geoip2 模块时才可开启；开启后站点才允许配置地理位置策略。"},
 	{Key: "security.captcha_enabled", Name: "登录验证码开关", EnvKey: "ORP_CAPTCHA_ENABLED", Type: "boolean", Value: "false", RestartRequired: true, Description: "启用后，登录接口要求前端验证码通过。"},
 }
 

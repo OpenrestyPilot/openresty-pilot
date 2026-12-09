@@ -25,6 +25,7 @@ var nginxStatusPattern = regexp.MustCompile(`(?s)Active connections:\s*(\d+).*?s
 
 func StartNodeSampler(ctx context.Context, db *sql.DB) {
 	go func() {
+		defer recoverGoroutine("node-sampler")
 		ticker := time.NewTicker(nodeSampleInterval)
 		defer ticker.Stop()
 		for {
@@ -107,7 +108,7 @@ func (s *Server) orpNodeLatencyHistory(w http.ResponseWriter, r *http.Request) {
 		orpFailure(w, 404, "节点不存在")
 		return
 	}
-	roles, roleErr := s.accountRoles(r, usernameFromToken(r.Header.Get("Authorization")))
+	roles, roleErr := s.accountRoles(r, s.authenticatedUsername(r))
 	if roleErr != nil || !accountHasCenterPermission(roles, "orp:read", centerIDString(node["centerId"])) {
 		orpFailure(w, http.StatusForbidden, "当前角色无权访问该节点")
 		return
@@ -381,7 +382,7 @@ func (s *Server) orpNodeMetrics(w http.ResponseWriter, r *http.Request) {
 		orpFailure(w, 404, "节点不存在")
 		return
 	}
-	roles, roleErr := s.accountRoles(r, usernameFromToken(r.Header.Get("Authorization")))
+	roles, roleErr := s.accountRoles(r, s.authenticatedUsername(r))
 	if roleErr != nil || !accountHasCenterPermission(roles, "orp:read", centerIDString(node["centerId"])) {
 		orpFailure(w, http.StatusForbidden, "当前角色无权访问该节点")
 		return
@@ -400,7 +401,7 @@ func (s *Server) orpNodeMetrics(w http.ResponseWriter, r *http.Request) {
 	var wg sync.WaitGroup
 	launch := func(fn func()) {
 		wg.Add(1)
-		go func() { defer wg.Done(); fn() }()
+		go func() { defer wg.Done(); defer recoverGoroutine("node-runtime-fetch"); fn() }()
 	}
 	// Docker and database reads are independent. Collect them concurrently so
 	// an SSE refresh is bounded by the slowest source instead of their sum.

@@ -2,36 +2,26 @@ package httpapi
 
 import (
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
 )
 
-var tokenKey = func() []byte {
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		panic(err)
-	}
-	return key
-}()
-var revokedTokens sync.Map
-
 type loginRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
-	OtpCode  string `json:"otpCode"`
-	Captcha  bool   `json:"captcha"`
+	Username      string `json:"username"`
+	Password      string `json:"password"`
+	OtpCode       string `json:"otpCode"`
+	CaptchaTicket string `json:"captchaTicket"`
 }
 
 type localUserInfo struct {
@@ -51,9 +41,27 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeAuthError(w, http.StatusBadRequest, "用户名和密码不能为空")
 		return
 	}
-	if s.loginCaptchaEnabled() && !request.Captcha {
-		writeAuthError(w, http.StatusBadRequest, "请先完成滑块验证")
+	clientIP := orpClientIP(r)
+	attemptKey := loginAttemptKey(request.Username, clientIP)
+	if wait, blocked := authLoginGuard.blockedFor(attemptKey); blocked {
+		retryAfter := int(wait/time.Second) + 1
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"code":              http.StatusTooManyRequests,
+			"data":              nil,
+			"message":           fmt.Sprintf("登录尝试过于频繁，请在 %d 秒后重试", retryAfter),
+			"retryAfterSeconds": retryAfter,
+		})
 		return
+	}
+	// 仅在部署开启了验证码时要求服务端签发的一次性票据；验证码关闭时前端不会渲染
+	// 滑块、也就无法取票，此时靠下面的失败退避防护。票据替代了原来客户端可直接
+	// 伪造的布尔字段。
+	if s.loginCaptchaEnabled() {
+		if request.CaptchaTicket == "" || !authLoginGuard.consumeCaptchaTicket(request.CaptchaTicket, clientIP) {
+			writeAuthError(w, http.StatusBadRequest, "请先完成滑块验证")
+			return
+		}
 	}
 
 	var hash, status string
@@ -61,6 +69,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var otpSecret sql.NullString
 	err := s.db.QueryRowContext(r.Context(), "SELECT password_hash,status,otp_enabled,otp_secret FROM orp_account WHERE username=?", request.Username).Scan(&hash, &status, &otpEnabled, &otpSecret)
 	if err != nil || status != "enabled" || bcrypt.CompareHashAndPassword([]byte(hash), []byte(request.Password)) != nil {
+		authLoginGuard.recordFailure(attemptKey)
 		writeAuthError(w, http.StatusUnauthorized, "用户名或密码错误")
 		return
 	}
@@ -71,12 +80,27 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		}
 		secret, err := orpOpen(otpSecret.String)
 		if err != nil || !verifyTOTP(secret, request.OtpCode, time.Now()) {
+			authLoginGuard.recordFailure(attemptKey)
 			writeAuthError(w, 401, "动态口令错误")
 			return
 		}
 	}
-	_, _ = s.db.ExecContext(r.Context(), "UPDATE orp_account SET last_login_at=NOW(6) WHERE username=?", request.Username)
-	writeAuthData(w, http.StatusOK, map[string]string{"accessToken": localToken(request.Username)})
+	var previousLogin sql.NullTime
+	var previousLoginIP sql.NullString
+	_ = s.db.QueryRowContext(r.Context(), "SELECT last_login_at,last_login_ip FROM orp_account WHERE username=?", request.Username).Scan(&previousLogin, &previousLoginIP)
+	_, _ = s.db.ExecContext(r.Context(), "UPDATE orp_account SET last_login_at=NOW(6),last_login_ip=? WHERE username=?", clientIP, request.Username)
+	var previousLoginAt any
+	var previousLoginIPValue any
+	if previousLogin.Valid {
+		previousLoginAt = previousLogin.Time.Format("2006-01-02 15:04:05")
+	}
+	if previousLoginIP.Valid && previousLoginIP.String != "" {
+		previousLoginIPValue = previousLoginIP.String
+	}
+	token := localToken(request.Username)
+	_, _ = s.db.ExecContext(r.Context(), "INSERT INTO orp_user_session(token_hash,username,client_ip,expires_at) VALUES(?,?,?,NOW(6)+INTERVAL 8 HOUR)", sessionTokenHash(token), request.Username, clientIP)
+	authLoginGuard.recordSuccess(attemptKey)
+	writeAuthData(w, http.StatusOK, map[string]any{"accessToken": token, "previousLoginAt": previousLoginAt, "previousLoginIP": previousLoginIPValue})
 }
 
 // loginConfig exposes login-page settings. Credentials are only returned when
@@ -123,7 +147,7 @@ func (s *Server) loginCaptchaEnabled() bool {
 }
 
 func (s *Server) refreshToken(w http.ResponseWriter, r *http.Request) {
-	username := usernameFromToken(r.Header.Get("Authorization"))
+	username := s.authenticatedUsername(r)
 	if username == "" {
 		writeAuthError(w, http.StatusUnauthorized, "登录状态已失效")
 		return
@@ -139,15 +163,113 @@ func (s *Server) refreshToken(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if usernameFromToken(r.Header.Get("Authorization")) != "" {
-		revokedTokens.Store(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), time.Now().Add(8*time.Hour))
+		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		_, _ = s.db.ExecContext(r.Context(), "UPDATE orp_user_session SET revoked_at=NOW(6) WHERE token_hash=?", sessionTokenHash(token))
 	}
 	writeAuthData(w, http.StatusOK, nil)
 }
 
-func (s *Server) accessCodes(w http.ResponseWriter, r *http.Request) {
-	username := usernameFromToken(r.Header.Get("Authorization"))
+func sessionTokenHash(token string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
+}
+
+func (s *Server) userSessionHeartbeat(w http.ResponseWriter, r *http.Request) {
+	token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	username := s.authenticatedUsername(r)
 	if username == "" {
-		writeAuthError(w, http.StatusUnauthorized, "未登录")
+		orpFailure(w, http.StatusUnauthorized, "登录会话已失效")
+		return
+	}
+	if _, err := s.db.ExecContext(r.Context(), "UPDATE orp_user_session SET last_seen_at=NOW(6),expires_at=NOW(6)+INTERVAL 8 HOUR WHERE token_hash=? AND username=? AND revoked_at IS NULL", sessionTokenHash(token), username); err != nil {
+		orpFailure(w, 500, "更新在线状态失败")
+		return
+	}
+	orpReply(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) rbacOnlineUsers(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSuper(w, r) {
+		return
+	}
+	rows, err := s.db.QueryContext(r.Context(), `SELECT s.token_hash,s.username,a.real_name,s.client_ip,s.created_at,s.last_seen_at
+		FROM orp_user_session s JOIN orp_account a ON a.username=s.username
+		WHERE s.revoked_at IS NULL AND s.expires_at>NOW(6) AND s.last_seen_at>=NOW(6)-INTERVAL 2 MINUTE
+		ORDER BY s.last_seen_at DESC`)
+	if err != nil {
+		orpFailure(w, 500, "读取在线用户失败")
+		return
+	}
+	defer rows.Close()
+	items := []map[string]any{}
+	for rows.Next() {
+		var hash, username, realName, ip string
+		var created, seen time.Time
+		if err := rows.Scan(&hash, &username, &realName, &ip, &created, &seen); err != nil {
+			orpFailure(w, 500, "读取在线用户失败")
+			return
+		}
+		items = append(items, map[string]any{"sessionId": hash, "username": username, "realName": realName, "ip": ip, "createdAt": created.Format("2006-01-02 15:04:05"), "lastSeenAt": seen.Format("2006-01-02 15:04:05")})
+	}
+	if err := rows.Err(); err != nil {
+		orpFailure(w, 500, "读取在线用户失败")
+		return
+	}
+	orpReply(w, 200, map[string]any{"items": items, "total": len(items)})
+}
+
+func (s *Server) validateSession(r *http.Request) bool {
+	// 大盘快照在进程内用合成令牌调用内部处理器，没有对应的会话行；
+	// 这类请求由 dashboardSnapshotContextKey 标记，直接视为已通过会话校验。
+	if r.Context().Value(dashboardSnapshotContextKey{}) != nil {
+		return true
+	}
+	token := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	if token == "" {
+		return false
+	}
+	query := "SELECT COUNT(*) FROM orp_user_session WHERE token_hash=? AND revoked_at IS NULL AND expires_at>NOW(6)"
+	var active int
+	err := s.db.QueryRowContext(r.Context(), query, sessionTokenHash(token)).Scan(&active)
+	if err != nil {
+		// 数据库瞬时不可用（本机曾出现 MySQL 被 OOM 杀掉后恢复）不应等价于
+		// 「会话已失效」，否则一次抖动就会把在线用户全部踢回登录页。
+		time.Sleep(50 * time.Millisecond)
+		err = s.db.QueryRowContext(r.Context(), query, sessionTokenHash(token)).Scan(&active)
+	}
+	// 同一秒内重复登录会签出完全相同的令牌并产生多行会话，命中任意一行即视为有效。
+	return err == nil && active >= 1
+}
+
+func (s *Server) rbacOnlineUserKick(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.orpIdentity(w, r)
+	if !ok {
+		return
+	}
+	if !accountHasPermissionForSystem(s, w, r, actor) {
+		return
+	}
+	hash := strings.TrimSpace(r.PathValue("sessionId"))
+	if len(hash) != 64 {
+		orpFailure(w, 400, "会话标识无效")
+		return
+	}
+	result, err := s.db.ExecContext(r.Context(), "UPDATE orp_user_session SET revoked_at=NOW(6) WHERE token_hash=? AND revoked_at IS NULL", hash)
+	if err != nil {
+		orpFailure(w, 500, "踢出在线用户失败")
+		return
+	}
+	n, _ := result.RowsAffected()
+	if n == 0 {
+		orpFailure(w, 404, "在线会话不存在或已退出")
+		return
+	}
+	orpReply(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) accessCodes(w http.ResponseWriter, r *http.Request) {
+	username := s.authenticatedUsername(r)
+	if username == "" {
+		writeAuthError(w, http.StatusUnauthorized, "登录状态已失效")
 		return
 	}
 	roles, err := s.accountRoles(r, username)
@@ -170,9 +292,9 @@ func (s *Server) accessCodes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) userInfo(w http.ResponseWriter, r *http.Request) {
-	username := usernameFromToken(r.Header.Get("Authorization"))
+	username := s.authenticatedUsername(r)
 	if username == "" {
-		writeAuthError(w, http.StatusUnauthorized, "未登录")
+		writeAuthError(w, http.StatusUnauthorized, "登录状态已失效")
 		return
 	}
 	var id int64
@@ -212,7 +334,7 @@ func writeAuthError(w http.ResponseWriter, status int, message string) {
 
 func localToken(username string) string {
 	payload := base64.RawURLEncoding.EncodeToString([]byte(username + ":" + strconv.FormatInt(time.Now().Add(8*time.Hour).Unix(), 10)))
-	mac := hmac.New(sha256.New, tokenKey)
+	mac := hmac.New(sha256.New, tokenSigningKey())
 	mac.Write([]byte(payload))
 	return payload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
@@ -227,7 +349,7 @@ func usernameFromToken(header string) string {
 	if len(parts) != 2 {
 		return ""
 	}
-	mac := hmac.New(sha256.New, tokenKey)
+	mac := hmac.New(sha256.New, tokenSigningKey())
 	mac.Write([]byte(parts[0]))
 	provided, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil || !hmac.Equal(mac.Sum(nil), provided) {
@@ -245,12 +367,8 @@ func usernameFromToken(header string) string {
 	if err != nil || time.Now().Unix() >= expiry {
 		return ""
 	}
-	if expiry, revoked := revokedTokens.Load(token); revoked {
-		if time.Now().Before(expiry.(time.Time)) {
-			return ""
-		}
-		revokedTokens.Delete(token)
-	}
+	// 吊销由 orp_user_session 会话表判定（见 authenticatedUsername），这里只负责
+	// 校验签名与有效期，保持为纯函数。
 	return claims[0]
 }
 
